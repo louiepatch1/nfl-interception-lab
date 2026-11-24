@@ -12,9 +12,16 @@ def load(season):
     for path in [f"stats_player/stats_player_week_{season}.parquet", f"player_stats/player_stats_{season}.parquet"]:
         try:
             d = pd.read_parquet(BASE + path)
+            aliases = {"player_display_name": ["player_name", "display_name"], "interceptions": ["passing_interceptions"], "attempts": ["passing_attempts", "pass_attempts"], "season_type": ["game_type"], "opponent_team": ["opponent"], "position": ["position_group"]}
+            for target, candidates in aliases.items():
+                if target not in d.columns:
+                    for candidate in candidates:
+                        if candidate in d.columns:
+                            d = d.rename(columns={candidate: target})
+                            break
             required = {"player_display_name","position","attempts","interceptions","week","season_type"}
             if not required.issubset(d.columns):
-                raise ValueError("Unexpected player statistics schema")
+                raise ValueError(f"Missing columns: {sorted(required-set(d.columns))}. Available: {list(d.columns)}")
             return d, datetime.now(timezone.utc)
         except Exception as e:
             errors.append(str(e))
