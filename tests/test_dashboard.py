@@ -1,0 +1,24 @@
+import unittest
+from unittest.mock import patch
+from datetime import datetime, timezone
+import pandas as pd
+from streamlit.testing.v1 import AppTest
+
+class DashboardTests(unittest.TestCase):
+    def test_dashboard(self):
+        year = datetime.now(timezone.utc).year
+        rows = []
+        games = []
+        for week in range(1, 9):
+            games.append(dict(season=year, week=week, game_type="REG", home_team="BUF", away_team="NYJ", home_qb_id="a", away_qb_id="b", home_score=21, away_score=14))
+            for team, opp, pid in [("BUF","NYJ","a"),("NYJ","BUF","b")]:
+                rows.append(dict(season=year, week=week, season_type="REG", position="QB", team=team, opponent_team=opp, player_id=pid, player_display_name=pid, attempts=30, interceptions=week%2, sacks_suffered=2))
+        games.append(dict(season=year,week=9,game_type="REG",home_team="BUF",away_team="NYJ",home_qb_id="a",away_qb_id="b",home_score=None,away_score=None))
+        with patch("pandas.read_parquet", return_value=pd.DataFrame(rows)), patch("pandas.read_csv", return_value=pd.DataFrame(games)):
+            app = AppTest.from_file("app.py", default_timeout=60).run()
+            self.assertFalse(list(app.exception), str(list(app.exception)))
+            app.radio[0].set_value("Verified starters only").run()
+            self.assertFalse(list(app.exception), str(list(app.exception)))
+
+if __name__ == "__main__":
+    unittest.main()
