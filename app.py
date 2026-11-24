@@ -87,6 +87,14 @@ def summary(data, group):
     out["Attempts per appearance"] = (out.attempts/out.games).round(1)
     out["INT per attempt %"] = (100*out.interceptions/out.attempts).round(2)
     out["Games with INT %"] = (100*out.games_with_int/out.games).round(1)
+    # Wilson interval for observed appearance frequency.
+    n = out.games.where(out.games>0)
+    p = out.games_with_int/n
+    z = 1.96
+    center = (p+z*z/(2*n))/(1+z*z/n)
+    half = z*((p*(1-p)/n+z*z/(4*n*n))**0.5)/(1+z*z/n)
+    out["95% CI lower"] = (100*(center-half)).round(1)
+    out["95% CI upper"] = (100*(center+half)).round(1)
     return out.rename(columns={"games":"Appearances","attempts":"Pass attempts","interceptions":"Interceptions","games_with_int":"Appearances with INT","Games with INT %":"Appearances with INT %","player_display_name":"Quarterback","opponent_team":"Opponent","season":"Season"})
 overview,qb,defence,fixtures,research = st.tabs(["Overview","QB explorer","Defence explorer","Weekly fixtures","Research"])
 with overview:
@@ -107,6 +115,7 @@ with qb:
     st.subheader("Home vs away (schedule designation)")
     st.dataframe(summary(p,"Venue"),hide_index=True)
     st.subheader("Recent appearances")
+    st.caption("Historical windows are descriptive; confidence intervals are approximate and do not account for dependence between games.")
     st.caption("Windows include only seasons selected in the sidebar; sample sizes may be smaller than the requested window.")
     windows = []
     for n in [4,8,16]:
@@ -115,10 +124,23 @@ with qb:
     st.dataframe(pd.DataFrame(windows),hide_index=True)
     p["Game"] = p.season.astype(str)+" W"+p.week.astype(str)
     st.bar_chart(p.set_index("Game")["interceptions"])
+    st.subheader("Rolling interception frequency")
+    rolling = pd.DataFrame({f"Last {n} appearances":100*p.one_plus.rolling(n,min_periods=n).mean().values for n in [4,8,16]},index=p.Game)
+    st.line_chart(rolling)
     st.dataframe(p[[c for c in ["season","week","recent_team","team","opponent_team","attempts","interceptions"] if c in p]],hide_index=True)
 with defence:
     if "opponent_team" in d:
         st.dataframe(summary(d,"opponent_team"),hide_index=True)
+        st.subheader("Historical sacks of opposing quarterbacks")
+        sack_col = next((x for x in ["sacks_suffered","passing_sacks","sacks"] if x in d.columns),None)
+        if sack_col:
+            sample = d.dropna(subset=[sack_col])
+            sacks = sample.groupby("opponent_team").agg(Appearances=("attempts","size"),Pass_attempts=("attempts","sum"),Sacks=(sack_col,"sum")).reset_index()
+            sacks["Sacks per 100 attempts plus sacks"] = (100*sacks.Sacks/(sacks.Pass_attempts+sacks.Sacks)).round(2)
+            st.caption("QB sacks suffered, grouped by opponent; not total pressures or a complete defensive dropback measure. Respects active QB sample.")
+            st.dataframe(sacks,hide_index=True)
+        else:
+            st.info("QB sacks field unavailable.")
     else:
         st.info("Opponent field unavailable in this source.")
 with fixtures:
