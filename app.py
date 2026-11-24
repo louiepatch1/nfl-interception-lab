@@ -272,3 +272,23 @@ with research:
     st.bar_chart(venue.set_index("Venue")["Appearances with INT %"])
     st.dataframe(venue,hide_index=True)
     st.markdown("Source: [nflverse](https://github.com/nflverse/nflverse-data/releases). Historical odds are not included. Starter metadata coverage is reported above.")
+
+    st.subheader("Historical baseline validation")
+    st.caption("Retrospective league-level benchmark only. Each season-week is evaluated using earlier selected weeks; no individual fixture forecasts or market comparisons.")
+    base = audit[audit["Starter status"]=="Starter"].copy()
+    weeks = base.groupby(["season","week"]).one_plus.agg(["sum","count"]).reset_index().sort_values(["season","week"])
+    weeks["Prior observations"] = weeks["count"].cumsum().shift(1)
+    weeks["Prior events"] = weeks["sum"].cumsum().shift(1)
+    weeks = weeks[weeks["Prior observations"]>=100].copy()
+    if not weeks.empty:
+        weeks["Baseline"] = weeks["Prior events"]/weeks["Prior observations"]
+        weeks["Observed frequency"] = weeks["sum"]/weeks["count"]
+        weeks["Squared error total"] = weeks["sum"]*(1-weeks["Baseline"])**2+(weeks["count"]-weeks["sum"])*weeks["Baseline"]**2
+        n=weeks["count"].sum()
+        st.metric("Historical baseline Brier score",f"{weeks['Squared error total'].sum()/n:.4f}")
+        st.metric("Held-out QB appearances",int(n))
+        st.caption("Brier score: mean squared probability error; lower is better. A constant 50% benchmark scores 0.25. The first 100 or more observations are reserved for initial history.")
+        weeks["Week"]=weeks.season.astype(str)+" W"+weeks.week.astype(int).astype(str).str.zfill(2)
+        st.line_chart(weeks.set_index("Week")[["Baseline","Observed frequency"]]*100)
+    else:
+        st.info("Select more seasons to provide sufficient earlier starter observations.")
