@@ -3,7 +3,7 @@ import unittest
 import pandas as pd
 
 from data import fixture_status, prepare_player_stats, reconcile_appearances, starter_coverage
-from research import baseline_calibration, chronological_baseline
+from research import baseline_calibration, chronological_baseline, paired_baseline_scores
 
 
 class PlayerStatsTests(unittest.TestCase):
@@ -100,3 +100,20 @@ class FixtureTests(unittest.TestCase):
         self.assertEqual(status.tolist(), [
             "Final score pending", "Upcoming", "Completed", "Kickoff time unavailable",
         ])
+
+class PairedBaselineTests(unittest.TestCase):
+    def test_shared_targets_and_earlier_training_rows(self):
+        data = pd.DataFrame([
+            (2025, 2, 0, "Starter", "Starter"),
+            (2025, 1, 1, "Non-starter", "Inferred starter"),
+            (2025, 1, 0, "Starter", "Starter"),
+            (2025, 2, 1, "Non-starter", "Non-starter"),
+            (2025, 1, 1, "Non-starter", "Non-starter"),
+        ], columns=["season", "week", "one_plus", "Starter status", "Reconciled status"])
+        scores = paired_baseline_scores(data, min_history=1)
+        overall = scores[scores["Evaluation season"].eq("All selected")].set_index("Training cohort")
+        self.assertTrue(overall["Held-out appearances"].eq(1).all())
+        self.assertAlmostEqual(overall.loc["All appearances", "Brier"], 4 / 9)
+        self.assertAlmostEqual(overall.loc["Schedule-matched", "Brier"], 0)
+        self.assertAlmostEqual(overall.loc["Schedule-matched + inferred", "Brier"], 0.25)
+        self.assertTrue(paired_baseline_scores(data, min_history=2).empty)

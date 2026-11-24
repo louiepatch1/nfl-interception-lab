@@ -6,7 +6,7 @@ from pathlib import Path
 import pandas as pd
 
 from data import load_player_stats, prepare_player_stats, read_schedule, reconcile_appearances, starter_coverage
-from research import chronological_baseline
+from research import chronological_baseline, paired_baseline_scores
 
 
 def main():
@@ -49,6 +49,9 @@ def main():
         })
     print(pd.DataFrame(rows).to_string(index=False))
     print("Cohorts use their own evaluation rows and warm-up windows.")
+    print("\nBaseline comparison on shared schedule-matched outcomes")
+    paired = paired_baseline_scores(appearances)
+    print(paired.to_string(index=False) if not paired.empty else "Insufficient shared evaluation history.")
 
 
 if __name__ == "__main__":

@@ -40,3 +40,44 @@ def baseline_calibration(weeks):
         "Mean forecast": (totals.forecast_total / totals.appearances).to_numpy(),
         "Observed frequency": (totals.events / totals.appearances).to_numpy(),
     })
+
+
+def paired_baseline_scores(appearances, min_history=100):
+    """Score each training cohort on the same schedule-matched appearances."""
+    if min_history < 1:
+        raise ValueError("Minimum history must be positive")
+    keys = ["season", "week"]
+    matched = appearances["Starter status"].eq("Starter")
+    inferred = appearances["Reconciled status"].eq("Inferred starter")
+    targets = appearances.loc[matched].groupby(keys).one_plus.agg(["sum", "count"])
+    calendar = appearances.groupby(keys, sort=True).size().index
+    prior_rates = {}
+    for name, training in [
+        ("All appearances", appearances),
+        ("Schedule-matched", appearances.loc[matched]),
+        ("Schedule-matched + inferred", appearances.loc[matched | inferred]),
+    ]:
+        weekly = training.groupby(keys).one_plus.agg(["sum", "count"])
+        prior = weekly.reindex(calendar, fill_value=0).cumsum().shift(1, fill_value=0)
+        prior_rates[name] = prior["sum"].div(prior["count"].where(prior["count"].ge(min_history)))
+    forecasts = pd.DataFrame(prior_rates).reindex(targets.index).dropna()
+    targets = targets.reindex(forecasts.index)
+    if targets.empty:
+        return pd.DataFrame(columns=["Evaluation season", "Training cohort", "Held-out appearances", "Brier", "Difference vs 50%"])
+    forecasts["Constant 50%"] = 0.5
+    losses = (
+        forecasts.rsub(1).pow(2).mul(targets["sum"], axis=0)
+        + forecasts.pow(2).mul(targets["count"] - targets["sum"], axis=0)
+    )
+    sample_sizes = targets["count"].groupby(level="season").sum()
+    seasonal = losses.groupby(level="season").sum().div(sample_sizes, axis=0)
+    scores = []
+    for season, rates in [("All selected", losses.sum() / sample_sizes.sum()), *seasonal.iterrows()]:
+        count = sample_sizes.sum() if season == "All selected" else sample_sizes.loc[season]
+        for name, score in rates.items():
+            scores.append({
+                "Evaluation season": str(season), "Training cohort": name,
+                "Held-out appearances": int(count), "Brier": score,
+                "Difference vs 50%": score - 0.25,
+            })
+    return pd.DataFrame(scores)

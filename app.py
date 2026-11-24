@@ -3,7 +3,7 @@ import pandas as pd
 from datetime import datetime, timezone
 
 from data import fixture_status, load_player_stats, read_schedule, reconcile_appearances, starter_coverage
-from research import baseline_calibration, chronological_baseline
+from research import baseline_calibration, chronological_baseline, paired_baseline_scores
 
 st.set_page_config(page_title="NFL Interception Lab", layout="wide")
 st.title("NFL Interception Lab")
@@ -301,6 +301,20 @@ with research:
         st.caption("Rates are weighted by held-out appearances. Populated bands describe historical calibration. Repeated quarterbacks and shared games introduce dependence.")
     else:
         st.info("Select more seasons to provide sufficient earlier starter observations.")
+
+    st.subheader("Baseline comparison on shared outcomes")
+    paired = paired_baseline_scores(audit)
+    if paired.empty:
+        st.info("Select more historical seasons to compare the training cohorts.")
+    else:
+        st.caption("All baselines score the same schedule-matched QB appearances. Each uses only earlier selected weeks and needs at least 100 training appearances. A negative difference favours the baseline over the constant 50% forecast.")
+        st.dataframe(
+            paired, hide_index=True,
+            column_config={
+                "Brier": st.column_config.NumberColumn(format="%.6f"),
+                "Difference vs 50%": st.column_config.NumberColumn(format="%+.6f"),
+            },
+        )
 
     st.subheader("Historical consistency across seasons")
     st.caption("Descriptive comparison of schedule-matched starter appearances. Differences are not necessarily causal or predictive.")

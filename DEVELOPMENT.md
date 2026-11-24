@@ -53,3 +53,11 @@ Each cohort uses its own outcome rows and warm-up window. The table reproduces d
 - Weekly fixtures now render when player ingestion fails, the selected cohort is empty or no historical seasons are selected. Offline regression tests exercise the player-source failure and starter-filter rerun.
 - The nflverse source audit runs Wednesdays at 12:37 UTC and can be run on demand from GitHub Actions. It records historical coverage and baseline scores. From January through August it audits through the prior season to avoid requiring a new regular-season player file before September. Source freshness thresholds and trend alerts remain backlog items.
 - The Streamlit workspace presented a sign-in screen. Deployment recovery requires access to the Streamlit account that owns the app.
+
+## Shared-outcome baseline comparison
+
+The Research tab and automated audit now score each training cohort on the same schedule-matched QB appearances. Training uses strictly earlier season-weeks. A week is eligible only after every cohort has at least 100 earlier appearances. Results are reported overall and by evaluation season.
+
+The recorded 2023–2026 snapshot yielded 1,777 shared evaluation appearances. Brier scores were 0.250755 for all-appearance training, 0.250336 for schedule-matched training, 0.250305 for schedule-matched plus inferred training, and 0.250000 for a constant 50%. These differences are descriptive. Dependence-aware uncertainty, point-in-time input availability and an untouched final holdout remain open before individual QB probability validation.
+
+Local validation passed 11 offline tests and reproduced the shared-outcome results from the recorded nflverse inputs. The test suite includes an out-of-order synthetic example that checks same-week exclusion, common targets and the shared warm-up requirement.
