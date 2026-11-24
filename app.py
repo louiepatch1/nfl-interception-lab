@@ -160,7 +160,7 @@ with fixtures:
     except Exception as e:
         st.warning(f"Schedule unavailable: {e}")
     st.subheader("Historical league context")
-    period = st.selectbox("Historical period", ["Selected seasons","Current season","Previous season"], key="fixture_period")
+    period = st.selectbox("Historical period", ["Current season","Previous season","Selected seasons"], key="fixture_period")
     if "week" in locals():
         hist = d[(d.season<year)|((d.season==year)&(d.week<week))].copy()
         if period=="Current season":
@@ -173,7 +173,7 @@ with fixtures:
         else:
             st.info("No observations for this period. Select additional seasons in the sidebar.")
     if "games" in locals() and not games.empty and "hist" in locals():
-        st.subheader("Fixture historical context")
+        st.subheader("Fixture team performance")
         options = games.reset_index(drop=True)
         choice = st.selectbox("Select fixture", list(options.index), format_func=lambda i: f"{options.loc[i,'away_team']} @ {options.loc[i,'home_team']}")
         game = options.loc[choice]
@@ -186,13 +186,34 @@ with fixtures:
                     st.subheader(team)
                     offense = hist[hist[team_col]==team].copy()
                     defense = hist[hist.opponent_team==team].copy()
-                    st.markdown("**Historical passing profile**")
+                    st.markdown("**Passing performance — selected period**")
+                    if not offense.empty:
+                        a,b=st.columns(2)
+                        a.metric("Interceptions thrown",int(offense.interceptions.sum()))
+                        b.metric("QB appearances with INT",f"{offense.one_plus.mean():.1%}")
+                        weekly=offense.groupby(["season","week"]).interceptions.sum().reset_index()
+                        weekly["Week"]=weekly.season.astype(str)+" W"+weekly.week.astype(int).astype(str).str.zfill(2)
+                        st.bar_chart(weekly.set_index("Week")["interceptions"])
+                        st.caption("Weekly interceptions thrown in the active QB sample.")
+                        recent=offense.sort_values(["season","week"])
+                        recent=recent[recent[["season","week"]].apply(tuple,axis=1).isin(recent[["season","week"]].drop_duplicates().tail(4).apply(tuple,axis=1))]
+                        st.caption(f"Last four observed team weeks: {int(recent.interceptions.sum())} interceptions across {len(recent)} QB appearances.")
+
                     if not offense.empty:
                         st.dataframe(summary(offense,"Venue"),hide_index=True)
                         st.caption(f"Passing sample: {len(offense)} QB appearances.")
                     else:
                         st.info("No passing observations in selected period.")
-                    st.markdown("**Historical defensive profile**")
+                    st.markdown("**Defensive performance — selected period**")
+                    if not defense.empty:
+                        a,b=st.columns(2)
+                        a.metric("Opposing QB interceptions",int(defense.interceptions.sum()))
+                        b.metric("Opposing QB appearances with INT",f"{defense.one_plus.mean():.1%}")
+                        weekly=defense.groupby(["season","week"]).interceptions.sum().reset_index()
+                        weekly["Week"]=weekly.season.astype(str)+" W"+weekly.week.astype(int).astype(str).str.zfill(2)
+                        st.bar_chart(weekly.set_index("Week")["interceptions"])
+                        st.caption("Weekly interceptions thrown by opposing QBs in the active sample.")
+
                     if not defense.empty:
                         st.dataframe(summary(defense,"Venue"),hide_index=True)
                         sack_col = next((x for x in ["sacks_suffered","passing_sacks","sacks"] if x in defense.columns),None)
