@@ -74,10 +74,22 @@ except Exception as e:
     st.warning(f"Starter metadata unavailable: {e}")
 d["one_plus"] = (d.interceptions>0).astype(int)
 st.caption(f"Oldest selected source fetch: {min(times):%Y-%m-%d %H:%M} UTC. Refreshes on access after one hour. Source includes QB appearances with at least one pass attempt.")
+# Inference is separate from schedule-ID verification.
+d["Reconciled status"] = d["Starter status"]
+team_key = next((x for x in ["team","recent_team"] if x in d.columns),None)
+if team_key and "starter_id" in d.columns:
+    groups = d.groupby(["season","week",team_key],dropna=False)
+    counts = groups["one_plus"].transform("size")
+    matches = groups["Starter status"].transform(lambda x: (x=="Starter").sum())
+    mismatch = (matches==0) & d.starter_id.notna()
+    d.loc[mismatch & (counts==1),"Reconciled status"]="Inferred starter"
+    d.loc[mismatch & (counts>1),"Reconciled status"]="Unresolved"
 audit = d.copy()
-cohort = st.sidebar.radio("QB appearances", ["All appearances","Verified starters only"])
+cohort = st.sidebar.radio("QB appearances", ["All appearances","Verified starters only","Verified + inferred starters"])
 if cohort == "Verified starters only":
     d = d[d["Starter status"]=="Starter"].copy()
+if cohort == "Verified + inferred starters":
+    d = d[d["Reconciled status"].isin(["Starter","Inferred starter"])].copy()
 st.caption(f"Active sample: {cohort} — {len(d)} appearances. Unknown starter status is excluded from starter-only samples.")
 if d.empty:
     st.warning("No qualifying observations.")
@@ -321,6 +333,9 @@ with research:
         st.subheader("Season-to-season league variation")
         st.dataframe(summary(base,"season"),hide_index=True)
 
+    st.subheader("Reconciled starter classifications")
+    st.caption("Inferred starter means the only qualifying QB row for a team-week with a mismatching schedule ID; this is not independent confirmation. Multiple candidates remain unresolved. Validation below retains the original verified-only cohort.")
+    st.dataframe(audit.groupby(["season","Reconciled status"]).size().rename("Appearances").reset_index(),hide_index=True)
     st.subheader("Historical starter coverage audit")
     try:
         sched = load_schedule()
