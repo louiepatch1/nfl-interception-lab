@@ -34,3 +34,7 @@ Build a reliable NFL quarterback interception research dashboard, with historica
 
 ## Working mandate
 User approved batching development changes without asking for every commit. Inspect, implement, test, fix, commit, repeat within task scope. Prefer small reversible commits and branches/PRs for risky changes. Do not buy services, expose credentials, place bets or make destructive changes. Ask only for meaningful blockers, paid data or major scope changes. Record actual test outcomes, unresolved issues and next actions in repository documentation. Never claim a test passed or deployment succeeded without evidence. Work sessions are bounded; leave a resumable checkpoint.
+
+## Current development record
+
+See [DEVELOPMENT.md](DEVELOPMENT.md) for the backlog, decisions, verified results and continuation status.

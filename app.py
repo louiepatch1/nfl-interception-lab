@@ -2,34 +2,17 @@ import streamlit as st
 import pandas as pd
 from datetime import datetime, timezone
 
+from data import fixture_status, load_player_stats, read_schedule, reconcile_appearances, starter_coverage
+from research import baseline_calibration, chronological_baseline
+
 st.set_page_config(page_title="NFL Interception Lab", layout="wide")
 st.title("NFL Interception Lab")
 st.caption("Descriptive research • Historical NFL statistics • No betting recommendations")
-BASE = "https://github.com/nflverse/nflverse-data/releases/download/"
-@st.cache_data(ttl=3600, show_spinner=False)
-def load(season):
-    errors = []
-    for path in [f"stats_player/stats_player_week_{season}.parquet", f"player_stats/player_stats_{season}.parquet"]:
-        try:
-            d = pd.read_parquet(BASE + path)
-            aliases = {"player_display_name": ["player_name", "display_name"], "interceptions": ["passing_interceptions"], "attempts": ["passing_attempts", "pass_attempts"], "season_type": ["game_type"], "opponent_team": ["opponent"], "position": ["position_group"]}
-            for target, candidates in aliases.items():
-                if target not in d.columns:
-                    for candidate in candidates:
-                        if candidate in d.columns:
-                            d = d.rename(columns={candidate: target})
-                            break
-            required = {"player_display_name","position","attempts","interceptions","week","season_type"}
-            if not required.issubset(d.columns):
-                raise ValueError(f"Missing columns: {sorted(required-set(d.columns))}. Available: {list(d.columns)}")
-            return d, datetime.now(timezone.utc)
-        except Exception as e:
-            errors.append(str(e))
-    raise RuntimeError("; ".join(errors))
-
+load = st.cache_data(ttl=3600, show_spinner=False)(load_player_stats)
 @st.cache_data(ttl=3600, show_spinner=False)
 def load_schedule():
-    return pd.read_csv(BASE + "schedules/games.csv")
+    schedule = read_schedule()
+    return schedule, datetime.now(timezone.utc)
 
 year = datetime.now(timezone.utc).year
 seasons = st.sidebar.multiselect("Seasons", list(range(2023,year+1)), default=[year])
@@ -50,52 +33,26 @@ for season in seasons:
         st.warning(f"{season}: source unavailable: {e}")
 if not frames:
     st.stop()
-d = pd.concat(frames, ignore_index=True)
-d = d[(d.position=="QB") & (d.season_type=="REG") & (d.attempts>0)].copy()
-# Match historical schedule starter IDs, never infer starters from passing volume.
-d["Starter status"] = "Unknown"
-d["Venue"] = "Unknown"
+players = pd.concat(frames, ignore_index=True)
 try:
-    s = load_schedule()
-    team_col = next((x for x in ["team","recent_team"] if x in d.columns),None)
-    if team_col and {"home_qb_id","away_qb_id","home_team","away_team","season","week"}.issubset(s.columns):
-        home = s[["season","week","home_team","home_qb_id"]].rename(columns={"home_team":"join_team","home_qb_id":"starter_id"})
-        home["venue_join"] = "Home"
-        away = s[["season","week","away_team","away_qb_id"]].rename(columns={"away_team":"join_team","away_qb_id":"starter_id"})
-        away["venue_join"] = "Away"
-        lookup = pd.concat([home,away],ignore_index=True).drop_duplicates(["season","week","join_team"],keep=False)
-        d = d.merge(lookup,left_on=["season","week",team_col],right_on=["season","week","join_team"],how="left",validate="many_to_one")
-        d["Venue"] = d.venue_join.fillna("Unknown")
-        if "player_id" in d:
-            known = d.starter_id.notna() & d.player_id.notna()
-            d.loc[known,"Starter status"] = "Non-starter"
-            d.loc[known & (d.player_id==d.starter_id),"Starter status"] = "Starter"
+    schedule, schedule_fetched = load_schedule()
 except Exception as e:
-    st.warning(f"Starter metadata unavailable: {e}")
-d["one_plus"] = (d.interceptions>0).astype(int)
-st.caption(f"Oldest selected source fetch: {min(times):%Y-%m-%d %H:%M} UTC. Refreshes on access after one hour. Source includes QB appearances with at least one pass attempt.")
-# Inference is separate from schedule-ID verification.
-d["Reconciled status"] = d["Starter status"]
-team_key = next((x for x in ["team","recent_team"] if x in d.columns),None)
-if team_key and "starter_id" in d.columns:
-    groups = d.groupby(["season","week",team_key],dropna=False)
-    counts = groups["one_plus"].transform("size")
-    matches = groups["Starter status"].transform(lambda x: (x=="Starter").sum())
-    mismatch = (matches==0) & d.starter_id.notna()
-    d.loc[mismatch & (counts==1),"Reconciled status"]="Inferred starter"
-    d.loc[mismatch & (counts>1),"Reconciled status"]="Unresolved"
-audit = d.copy()
-cohort = st.sidebar.radio("QB appearances", ["All appearances","Verified starters only","Verified + inferred starters"])
-if cohort == "Verified starters only":
+    schedule = None
+    st.warning(f"Schedule metadata unavailable: {e}")
+audit = reconcile_appearances(players, schedule)
+d = audit.copy()
+st.caption(f"Oldest selected player data fetch: {min(times):%Y-%m-%d %H:%M} UTC. Refreshes on access after one hour. Source includes QB appearances with at least one pass attempt.")
+cohort = st.sidebar.radio("QB appearances", ["All appearances","Schedule-matched starters only","Schedule-matched + inferred starters"])
+if cohort == "Schedule-matched starters only":
     d = d[d["Starter status"]=="Starter"].copy()
-if cohort == "Verified + inferred starters":
+if cohort == "Schedule-matched + inferred starters":
     d = d[d["Reconciled status"].isin(["Starter","Inferred starter"])].copy()
 st.caption(f"Active sample: {cohort} — {len(d)} appearances. Unknown starter status is excluded from starter-only samples.")
 if d.empty:
     st.warning("No qualifying observations.")
     st.stop()
 def summary(data, group):
-    out = data.groupby(group, dropna=False).agg(games=("one_plus","size"), attempts=("attempts","sum"), interceptions=("interceptions","sum"), games_with_int=("one_plus","sum")).reset_index()
+    out = data.groupby(group, dropna=False, observed=True).agg(games=("one_plus","size"), attempts=("attempts","sum"), interceptions=("interceptions","sum"), games_with_int=("one_plus","sum")).reset_index()
     out["Attempts per appearance"] = (out.attempts/out.games).round(1)
     out["INT per attempt %"] = (100*out.interceptions/out.attempts).round(2)
     out["Games with INT %"] = (100*out.games_with_int/out.games).round(1)
@@ -175,19 +132,22 @@ with defence:
     else:
         st.info("Opponent field unavailable in this source.")
 with fixtures:
-    st.caption("Official schedule data via nflverse. Fixture listing only; no projected starters or betting signals.")
+    st.caption("Schedule data via nflverse. Kickoff times are US Eastern.")
     try:
-        schedule = load_schedule()
+        if schedule is None:
+            raise ValueError("No validated schedule available")
+        st.caption(f"Schedule fetched {schedule_fetched:%Y-%m-%d %H:%M} UTC.")
         current = schedule[(schedule.season==year)&(schedule.game_type=="REG")].copy()
         if current.empty:
             st.info("Current season schedule unavailable.")
         else:
-            weeks = sorted(current.week.dropna().unique())
-            upcoming = current[current.home_score.isna()]
+            weeks = sorted(current.week.unique())
+            current["Status"] = fixture_status(current, datetime.now(timezone.utc))
+            upcoming = current[current.Status.eq("Upcoming")]
             default = upcoming.week.min() if not upcoming.empty else weeks[-1]
             week = st.selectbox("Fixture week",weeks,index=weeks.index(default))
             games = current[current.week==week]
-            st.dataframe(games[[col for col in ["gameday","gametime","away_team","home_team","away_score","home_score"] if col in games]],hide_index=True)
+            st.dataframe(games[[col for col in ["gameday","gametime","away_team","home_team","away_score","home_score","Status"] if col in games]],hide_index=True)
     except Exception as e:
         st.warning(f"Schedule unavailable: {e}")
     st.subheader("Historical league context")
@@ -208,6 +168,13 @@ with fixtures:
         options = games.reset_index(drop=True)
         choice = st.selectbox("Select fixture", list(options.index), format_func=lambda i: f"{options.loc[i,'away_team']} @ {options.loc[i,'home_team']}")
         game = options.loc[choice]
+        if game.Status != "Completed":
+            st.info("Starting quarterbacks are unconfirmed for this fixture.")
+        else:
+            away_qb = game.get("away_qb_name")
+            home_qb = game.get("home_qb_name")
+            if pd.notna(away_qb) and pd.notna(home_qb):
+                st.caption(f"Schedule-listed QBs for the completed game — {game.away_team} {away_qb}, {game.home_team} {home_qb}.")
         st.caption("Historical team aggregates only; not projected lineups or game predictions. Active season, period and QB cohort filters apply.")
         team_col = next((x for x in ["team","recent_team"] if x in hist.columns),None)
         if team_col and "opponent_team" in hist.columns:
@@ -305,27 +272,33 @@ with research:
     st.markdown("Source: [nflverse](https://github.com/nflverse/nflverse-data/releases). Historical odds are not included. Starter metadata coverage is reported above.")
 
     st.subheader("Historical baseline validation")
-    st.caption("Retrospective league-level benchmark only. Each season-week is evaluated using earlier selected weeks; no individual fixture forecasts or market comparisons.")
+    st.caption("The league benchmark uses schedule-matched starters from earlier selected season-weeks. The retrospective cohort is defined using completed-game schedule IDs.")
     base = audit[audit["Starter status"]=="Starter"].copy()
-    weeks = base.groupby(["season","week"]).one_plus.agg(["sum","count"]).reset_index().sort_values(["season","week"])
-    weeks["Prior observations"] = weeks["count"].cumsum().shift(1)
-    weeks["Prior events"] = weeks["sum"].cumsum().shift(1)
-    weeks = weeks[weeks["Prior observations"]>=100].copy()
+    weeks = chronological_baseline(base)
     if not weeks.empty:
-        weeks["Baseline"] = weeks["Prior events"]/weeks["Prior observations"]
-        weeks["Observed frequency"] = weeks["sum"]/weeks["count"]
-        weeks["Squared error total"] = weeks["sum"]*(1-weeks["Baseline"])**2+(weeks["count"]-weeks["sum"])*weeks["Baseline"]**2
         n=weeks["count"].sum()
         st.metric("Historical baseline Brier score",f"{weeks['Squared error total'].sum()/n:.4f}")
         st.metric("Held-out QB appearances",int(n))
+        st.metric("Constant 50% benchmark Brier score", "0.2500")
         st.caption("Brier score: mean squared probability error; lower is better. A constant 50% benchmark scores 0.25. The first 100 or more observations are reserved for initial history.")
         weeks["Week"]=weeks.season.astype(str)+" W"+weeks.week.astype(int).astype(str).str.zfill(2)
         st.line_chart(weeks.set_index("Week")[["Baseline","Observed frequency"]]*100)
+        st.subheader("League baseline calibration")
+        calibration = baseline_calibration(weeks)
+        st.dataframe(
+            calibration,
+            column_config={
+                "Mean forecast": st.column_config.NumberColumn(format="percent"),
+                "Observed frequency": st.column_config.NumberColumn(format="percent"),
+            },
+            hide_index=True,
+        )
+        st.caption("Rates are weighted by held-out appearances. Populated bands describe historical calibration. Repeated quarterbacks and shared games introduce dependence.")
     else:
         st.info("Select more seasons to provide sufficient earlier starter observations.")
 
     st.subheader("Historical consistency across seasons")
-    st.caption("Descriptive comparison of verified starter appearances. Differences are not necessarily causal or predictive.")
+    st.caption("Descriptive comparison of schedule-matched starter appearances. Differences are not necessarily causal or predictive.")
     if not base.empty:
         season_venue = summary(base,["season","Venue"])
         st.dataframe(season_venue,hide_index=True)
@@ -334,7 +307,7 @@ with research:
         st.dataframe(summary(base,"season"),hide_index=True)
 
     st.subheader("Reconciled starter classifications")
-    st.caption("Inferred starter means the only qualifying QB row for a team-week with a mismatching schedule ID; this is not independent confirmation. Multiple candidates remain unresolved. Historical baseline validation retains the original verified-only cohort.")
+    st.caption("Inferred starter means the only qualifying QB row for a team-week with a mismatching schedule ID; this is not independent confirmation. Multiple candidates remain unresolved. Historical baseline validation retains the schedule-matched cohort.")
     st.dataframe(audit.groupby(["season","Reconciled status"]).size().rename("Appearances").reset_index(),hide_index=True)
     st.subheader("Starter classification sensitivity")
     sensitivity = audit[audit["Reconciled status"].isin(["Starter","Inferred starter"])].copy()
@@ -342,42 +315,15 @@ with research:
         st.dataframe(summary(sensitivity,"Reconciled status"),hide_index=True)
         st.caption("Compare observed outcomes in schedule-matched and inferred samples; differences may reflect selection bias.")
     st.subheader("Historical starter coverage audit")
-    try:
-        sched = load_schedule()
-        completed = sched[(sched.game_type=="REG") & sched.season.isin(seasons)].dropna(subset=["home_score","away_score"])
-        expected = completed.groupby("season").size()*2
-        observed = audit.groupby("season").size()
-        verified = base.groupby("season").size()
-        unknown = audit[audit["Starter status"]=="Unknown"].groupby("season").size()
-        coverage = pd.DataFrame({"Completed team games":expected,"QB appearances":observed,"Verified starter appearances":verified,"Unknown QB appearances":unknown}).fillna(0)
-        coverage["Team games minus verified appearances"] = coverage["Completed team games"]-coverage["Verified starter appearances"]
-        st.dataframe(coverage.reset_index(),hide_index=True)
-        st.caption("Differences are diagnostic, not proof of missing games: zero-attempt starters, identifier mismatches, feed timing and duplicate records may affect counts.")
-        st.dataframe(audit.groupby(["season","Starter status"]).size().rename("Appearances").reset_index(),hide_index=True)
-    except Exception as e:
-        st.info(f"Coverage audit unavailable: {e}")
-
-    with st.expander("Individual game reconciliation", expanded=True):
-        try:
-            records=[]
-            team_col=next((x for x in ["team","recent_team"] if x in audit.columns),None)
-            if not team_col or "player_id" not in audit.columns:
-                st.info("Required identifiers unavailable.")
+    if schedule is None:
+        st.info("Coverage audit requires schedule metadata.")
+    else:
+        coverage, issues = starter_coverage(audit, schedule, seasons)
+        st.dataframe(coverage, hide_index=True)
+        st.caption("Each completed team-game contributes one coverage record. A missing match may reflect zero attempts, feed timing or identifier errors.")
+        with st.expander("Individual game reconciliation", expanded=True):
+            if issues.empty:
+                st.success("No discrepancies found in completed game identifier matches.")
             else:
-                for _,g in completed.iterrows():
-                    for side in ["home","away"]:
-                        team=g[side+"_team"]
-                        expected_id=g.get(side+"_qb_id")
-                        sample=audit[(audit.season==g.season)&(audit.week==g.week)&(audit[team_col]==team)]
-                        matched=sample[sample.player_id==expected_id]
-                        if len(matched)!=1:
-                            records.append({"Season":g.season,"Week":g.week,"Team":team,"Schedule QB":g.get(side+"_qb_name"),"Schedule QB ID":expected_id,"Observed QBs":"; ".join(sample.player_display_name.astype(str)),"Observed IDs":"; ".join(sample.player_id.astype(str)),"Matching records":len(matched),"Diagnostic":"No qualifying QB rows" if sample.empty else "Missing schedule ID" if pd.isna(expected_id) else "No matching qualifying QB ID" if matched.empty else "Duplicate matching records"})
-                if records:
-                    issues=pd.DataFrame(records)
-                    st.dataframe(issues,hide_index=True)
-                    st.download_button("Download reconciliation CSV",issues.to_csv(index=False),"starter_reconciliation.csv","text/csv")
-                else:
-                    st.success("No discrepancies found in completed game identifier matches.")
-                st.caption("This audit does not infer starters or change classifications. A missing match may reflect zero attempts, source omissions or identifier errors.")
-        except Exception as e:
-            st.warning(f"Reconciliation unavailable: {e}")
+                st.dataframe(issues, hide_index=True)
+                st.download_button("Download reconciliation CSV", issues.to_csv(index=False), "starter_reconciliation.csv", "text/csv")
