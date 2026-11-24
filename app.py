@@ -78,7 +78,9 @@ with qb:
     player = st.selectbox("Quarterback",sorted(d.player_display_name.dropna().unique()))
     p = d[d.player_display_name==player].sort_values(["season","week"])
     st.dataframe(summary(p,"season"),hide_index=True)
+    st.caption(f"Selected-season league benchmark: {100*d.interceptions.sum()/d.attempts.sum():.2f}% interceptions per attempt across {len(d)} QB appearances.")
     st.subheader("Recent appearances")
+    st.caption("Windows include only seasons selected in the sidebar; sample sizes may be smaller than the requested window.")
     windows = []
     for n in [4,8,16]:
         sample = p.tail(n)
@@ -108,6 +110,19 @@ with fixtures:
             st.dataframe(games[[col for col in ["gameday","gametime","away_team","home_team","away_score","home_score"] if col in games]],hide_index=True)
     except Exception as e:
         st.warning(f"Schedule unavailable: {e}")
+    st.subheader("Historical league context")
+    period = st.selectbox("Historical period", ["Selected seasons","Current season","Previous season"], key="fixture_period")
+    if "week" in locals():
+        hist = d[(d.season<year)|((d.season==year)&(d.week<week))].copy()
+        if period=="Current season":
+            hist=hist[hist.season==year]
+        elif period=="Previous season":
+            hist=hist[hist.season==year-1]
+        st.caption("Only selected seasons and weeks preceding the selected fixture week are included. These are retrospective league aggregates, not forecasts.")
+        if not hist.empty:
+            st.dataframe(summary(hist,"season"),hide_index=True)
+        else:
+            st.info("No observations for this period. Select additional seasons in the sidebar.")
 with research:
     st.caption("Retrospective associations only. Actual pass attempts are not pre-game forecasts.")
     d["Attempt band"] = pd.cut(d.attempts,[0,10,20,30,40,50,float("inf")])
