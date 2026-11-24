@@ -1,0 +1,76 @@
+import streamlit as st
+import pandas as pd
+from datetime import datetime, timezone
+
+st.set_page_config(page_title="NFL Interception Lab", layout="wide")
+st.title("NFL Interception Lab")
+st.caption("Descriptive research • Historical NFL statistics • No betting recommendations")
+BASE = "https://github.com/nflverse/nflverse-data/releases/download/"
+@st.cache_data(ttl=3600, show_spinner=False)
+def load(season):
+    errors = []
+    for path in [f"stats_player/stats_player_week_{season}.parquet", f"player_stats/player_stats_{season}.parquet"]:
+        try:
+            d = pd.read_parquet(BASE + path)
+            required = {"player_display_name","position","attempts","interceptions","week","season_type"}
+            if not required.issubset(d.columns):
+                raise ValueError("Unexpected player statistics schema")
+            return d, datetime.now(timezone.utc)
+        except Exception as e:
+            errors.append(str(e))
+    raise RuntimeError("; ".join(errors))
+
+year = datetime.now(timezone.utc).year
+seasons = st.sidebar.multiselect("Seasons", list(range(2023,year+1)), default=[year])
+if st.sidebar.button("Refresh source data"):
+    load.clear()
+if not seasons:
+    st.stop()
+frames = []
+times = []
+for season in seasons:
+    try:
+        d,t = load(season)
+        d["season"] = season
+        frames.append(d)
+        times.append(t)
+    except Exception as e:
+        st.warning(f"{season}: source unavailable: {e}")
+if not frames:
+    st.stop()
+d = pd.concat(frames, ignore_index=True)
+d = d[(d.position=="QB") & (d.season_type=="REG") & (d.attempts>0)].copy()
+d["one_plus"] = (d.interceptions>0).astype(int)
+st.caption(f"Oldest selected source fetch: {min(times):%Y-%m-%d %H:%M} UTC. Refreshes on access after one hour. Includes all QB appearances with a pass attempt, not just starters.")
+if d.empty:
+    st.warning("No qualifying observations.")
+    st.stop()
+def summary(data, group):
+    out = data.groupby(group, dropna=False).agg(games=("one_plus","size"), attempts=("attempts","sum"), interceptions=("interceptions","sum"), games_with_int=("one_plus","sum")).reset_index()
+    out["INT per attempt %"] = (100*out.interceptions/out.attempts).round(2)
+    out["Games with INT %"] = (100*out.games_with_int/out.games).round(1)
+    return out
+overview,qb,defence,research = st.tabs(["Overview","QB explorer","Defence explorer","Research"])
+with overview:
+    a,b,c = st.columns(3)
+    a.metric("QB appearances",len(d))
+    b.metric("Interceptions",int(d.interceptions.sum()))
+    c.metric("Appearances with INT",f"{d.one_plus.mean():.1%}")
+    st.dataframe(summary(d,"season"),hide_index=True)
+with qb:
+    player = st.selectbox("Quarterback",sorted(d.player_display_name.dropna().unique()))
+    p = d[d.player_display_name==player].sort_values(["season","week"])
+    st.dataframe(summary(p,"season"),hide_index=True)
+    p["Game"] = p.season.astype(str)+" W"+p.week.astype(str)
+    st.bar_chart(p.set_index("Game")["interceptions"])
+    st.dataframe(p[[c for c in ["season","week","recent_team","team","opponent_team","attempts","interceptions"] if c in p]],hide_index=True)
+with defence:
+    if "opponent_team" in d:
+        st.dataframe(summary(d,"opponent_team"),hide_index=True)
+    else:
+        st.info("Opponent field unavailable in this source.")
+with research:
+    st.caption("Retrospective associations only. Actual pass attempts are not pre-game forecasts.")
+    d["Attempt band"] = pd.cut(d.attempts,[0,10,20,30,40,50,float("inf")])
+    st.dataframe(summary(d,"Attempt band"),hide_index=True)
+    st.markdown("Source: [nflverse](https://github.com/nflverse/nflverse-data/releases). Historical odds and starter identification are not yet included.")
