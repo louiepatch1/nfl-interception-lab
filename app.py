@@ -73,7 +73,12 @@ try:
 except Exception as e:
     st.warning(f"Starter metadata unavailable: {e}")
 d["one_plus"] = (d.interceptions>0).astype(int)
-st.caption(f"Oldest selected source fetch: {min(times):%Y-%m-%d %H:%M} UTC. Refreshes on access after one hour. Includes all QB appearances with a pass attempt, not just starters.")
+st.caption(f"Oldest selected source fetch: {min(times):%Y-%m-%d %H:%M} UTC. Refreshes on access after one hour. Source includes QB appearances with at least one pass attempt.")
+audit = d.copy()
+cohort = st.sidebar.radio("QB appearances", ["All appearances","Verified starters only"])
+if cohort == "Verified starters only":
+    d = d[d["Starter status"]=="Starter"].copy()
+st.caption(f"Active sample: {cohort} — {len(d)} appearances. Unknown starter status is excluded from starter-only samples.")
 if d.empty:
     st.warning("No qualifying observations.")
     st.stop()
@@ -82,7 +87,7 @@ def summary(data, group):
     out["Attempts per appearance"] = (out.attempts/out.games).round(1)
     out["INT per attempt %"] = (100*out.interceptions/out.attempts).round(2)
     out["Games with INT %"] = (100*out.games_with_int/out.games).round(1)
-    return out
+    return out.rename(columns={"games":"Appearances","attempts":"Pass attempts","interceptions":"Interceptions","games_with_int":"Appearances with INT","Games with INT %":"Appearances with INT %","player_display_name":"Quarterback","opponent_team":"Opponent","season":"Season"})
 overview,qb,defence,fixtures,research = st.tabs(["Overview","QB explorer","Defence explorer","Weekly fixtures","Research"])
 with overview:
     a,b,c = st.columns(3)
@@ -93,12 +98,14 @@ with overview:
     st.subheader("All quarterback statistics")
     minimum = st.slider("Minimum appearances",1,30,5)
     ranks = summary(d,"player_display_name")
-    st.dataframe(ranks[ranks.games>=minimum],hide_index=True)
+    st.dataframe(ranks[ranks["Appearances"]>=minimum],hide_index=True)
 with qb:
     player = st.selectbox("Quarterback",sorted(d.player_display_name.dropna().unique()))
     p = d[d.player_display_name==player].sort_values(["season","week"])
     st.dataframe(summary(p,"season"),hide_index=True)
     st.caption(f"Selected-season league benchmark: {100*d.interceptions.sum()/d.attempts.sum():.2f}% interceptions per attempt across {len(d)} QB appearances.")
+    st.subheader("Home vs away (schedule designation)")
+    st.dataframe(summary(p,"Venue"),hide_index=True)
     st.subheader("Recent appearances")
     st.caption("Windows include only seasons selected in the sidebar; sample sizes may be smaller than the requested window.")
     windows = []
@@ -146,9 +153,19 @@ with fixtures:
 with research:
     st.subheader("Data quality")
     st.caption("Starter status uses schedule QB identifiers where available. Unknown records are not inferred. Coverage is limited to appearances with at least one pass attempt.")
-    st.dataframe(d.groupby(["season","Starter status"],dropna=False).size().rename("Appearances").reset_index(),hide_index=True)
-    st.dataframe(d.groupby(["season","Venue"],dropna=False).size().rename("Appearances").reset_index(),hide_index=True)
+    st.dataframe(audit.groupby(["season","Starter status"],dropna=False).size().rename("Appearances").reset_index(),hide_index=True)
+    st.dataframe(audit.groupby(["season","Venue"],dropna=False).size().rename("Appearances").reset_index(),hide_index=True)
     st.caption("Retrospective associations only. Actual pass attempts are not pre-game forecasts.")
-    d["Attempt band"] = pd.cut(d.attempts,[0,10,20,30,40,50,float("inf")])
-    st.dataframe(summary(d,"Attempt band"),hide_index=True)
+    st.subheader("Passing volume and interceptions")
+    st.caption("Percentage of QB appearances with at least one interception, grouped by actual pass attempts. Not a pre-game prediction.")
+    d["Attempt band"] = pd.cut(d.attempts,[0,10,20,30,40,50,float("inf")],labels=["1–10","11–20","21–30","31–40","41–50","51+"])
+    bands = summary(d,"Attempt band")
+    bands = bands[bands["Appearances"]>0]
+    st.bar_chart(bands.set_index("Attempt band")["Appearances with INT %"],sort=False)
+    st.dataframe(bands,hide_index=True)
+    st.subheader("League home vs away")
+    st.caption("Home and away refer to schedule designation, including designated home teams at neutral venues.")
+    venue = summary(d,"Venue")
+    st.bar_chart(venue.set_index("Venue")["Appearances with INT %"])
+    st.dataframe(venue,hide_index=True)
     st.markdown("Source: [nflverse](https://github.com/nflverse/nflverse-data/releases). Historical odds are not included. Starter metadata coverage is reported above.")
