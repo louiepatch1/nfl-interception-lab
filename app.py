@@ -3,6 +3,7 @@ import pandas as pd
 from datetime import datetime, timezone
 
 from data import fixture_status, load_player_stats, read_schedule, reconcile_appearances, starter_coverage
+from weekly import render_model_research, render_weekly
 from research import baseline_calibration, chronological_baseline, paired_baseline_scores
 
 st.set_page_config(page_title="NFL Interception Lab", layout="wide")
@@ -36,7 +37,7 @@ def render_fixture_schedule(schedule, fetched_at, season):
 
 
 year = datetime.now(timezone.utc).year
-seasons = st.sidebar.multiselect("Seasons", list(range(2023,year+1)), default=[year])
+seasons = st.sidebar.multiselect("Seasons", list(range(2023,year+1)), default=list(range(max(2023, year - 2), year + 1)))
 if st.sidebar.button("Refresh source data"):
     load.clear()
     load_schedule.clear()
@@ -65,7 +66,12 @@ if not audit.empty and cohort == "Schedule-matched starters only":
 if not audit.empty and cohort == "Schedule-matched + inferred starters":
     d = d[d["Reconciled status"].isin(["Starter","Inferred starter"])].copy()
 st.caption(f"Active sample: {cohort} — {len(d)} appearances. Unknown starter status is excluded from starter-only samples.")
-overview,qb,defence,fixtures,research = st.tabs(["Overview","QB explorer","Defence explorer","Weekly fixtures","Research"])
+starts = audit.loc[audit["Starter status"].eq("Starter")] if not audit.empty else pd.DataFrame()
+weekly, overview, qb, defence, fixtures, research = st.tabs(
+    ["This week", "Overview", "QB explorer", "Defence explorer", "Fixture archive", "Research"]
+)
+with weekly:
+    render_weekly(schedule, schedule_fetched, starts, datetime.now(timezone.utc))
 if d.empty:
     with fixtures:
         render_fixture_schedule(schedule, schedule_fetched, year)
@@ -257,6 +263,7 @@ with fixtures:
         else:
             st.info("No completed games in selected period.")
 with research:
+    render_model_research(starts, schedule)
     st.subheader("Data quality")
     st.caption("Starter status uses schedule QB identifiers where available. Unknown records are not inferred. Coverage is limited to appearances with at least one pass attempt.")
     st.dataframe(audit.groupby(["season","Starter status"],dropna=False).size().rename("Appearances").reset_index(),hide_index=True)

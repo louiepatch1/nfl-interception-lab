@@ -61,3 +61,21 @@ The Research tab and automated audit now score each training cohort on the same 
 The recorded 2023–2026 snapshot yielded 1,777 shared evaluation appearances. Brier scores were 0.250755 for all-appearance training, 0.250336 for schedule-matched training, 0.250305 for schedule-matched plus inferred training, and 0.250000 for a constant 50%. These differences are descriptive. Dependence-aware uncertainty, point-in-time input availability and an untouched final holdout remain open before individual QB probability validation.
 
 Local validation passed 11 offline tests and reproduced the shared-outcome results from the recorded nflverse inputs. The test suite includes an out-of-order synthetic example that checks same-week exclusion, common targets and the shared warm-up requirement.
+
+## Product sprint on 24 November 2026
+
+| Product requirement | Sprint delivery | Remaining gap |
+|---|---|---|
+| Open the app each week and see the slate | New default This week view with all future regular-season and playoff kickoffs published with times, and a selectable matchup | Schedule may omit future kickoff times or playoff participants |
+| Starting quarterbacks and matchup statistics | Both teams show a schedule-listed candidate when present, otherwise the current season's most recent schedule-matched starter, plus QB and opposition history | Confirmation, injury and depth chart feeds are still needed to validate starter candidates |
+| Probability estimates | Conditional experimental QB/defence probabilities for candidates with history and earlier-week data | Point-in-time source snapshots and a true untouched holdout |
+| Historical performance and calibration | Expanding replay, league and constant comparators on identical target rows, season-level scores, and calibration with counts | Quantify dependence-aware uncertainty |
+| Market comparisons | CSV upload for paired 0.5 interception prices, eligible ID download, pre-kickoff matching, proportional de-vig and same-outcome Brier by sportsbook | Obtain an authorised, timestamped two-sided odds dataset and verify settlement and coverage |
+
+The model gives equal weight to QB and opposition defensive frequencies after smoothing toward the earlier league rate with 20 and 40 equivalent starts. Each replay week uses only earlier weeks, with 100 earlier schedule-matched appearances required. Estimates assume the named QB starts and attempts a pass. Starter candidates are not part of the historical replay. The default recent history selection is three seasons.
+
+On the recorded 2023–2026 snapshot, the model scored 0.249490 across 1,777 held-out starts, compared with 0.250336 for the expanding league probability and 0.250000 for a constant 50%. The 2026 rows scored 0.250192, 0.250308 and 0.250000 respectively. These small differences are inconclusive. The snapshot and backfilled starter and outcome data are suitable for historical research, with no guarantee of as-of availability.
+
+Market import tests use synthetic quotes because the repository lacks a verified historical prop dataset. The upload keeps the latest unambiguous strictly pre-kickoff quote per sportsbook and QB-game, and requires ISO 8601 quote times with an explicit offset. The scores describe observed 1+ interception outcomes on matched QB starts. They do not model voids, returns or sportsbook-specific settlement.
+
+Local verification passed 13 unit and dashboard tests and a smoke test against recorded nflverse feeds with 109 upcoming fixtures. The smoke test verified the new entry tab, two matchup rows with probabilities, model research and the odds upload control.

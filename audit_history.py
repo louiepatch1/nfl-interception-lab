@@ -6,6 +6,7 @@ from pathlib import Path
 import pandas as pd
 
 from data import load_player_stats, prepare_player_stats, read_schedule, reconcile_appearances, starter_coverage
+from matchup import evaluate_matchups, performance
 from research import chronological_baseline, paired_baseline_scores
 
 
@@ -52,6 +53,9 @@ def main():
     print("\nBaseline comparison on shared schedule-matched outcomes")
     paired = paired_baseline_scores(appearances)
     print(paired.to_string(index=False) if not paired.empty else "Insufficient shared evaluation history.")
+    predictions = evaluate_matchups(appearances.loc[matched])
+    print("\nChronological matchup model performance")
+    print(performance(predictions).to_string(index=False) if not predictions.empty else "Insufficient matchup history.")
 
 
 if __name__ == "__main__":
