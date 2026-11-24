@@ -320,3 +320,19 @@ with research:
         st.line_chart(season_venue.pivot(index="Season",columns="Venue",values="Appearances with INT %"))
         st.subheader("Season-to-season league variation")
         st.dataframe(summary(base,"season"),hide_index=True)
+
+    st.subheader("Historical starter coverage audit")
+    try:
+        sched = load_schedule()
+        completed = sched[(sched.game_type=="REG") & sched.season.isin(seasons)].dropna(subset=["home_score","away_score"])
+        expected = completed.groupby("season").size()*2
+        observed = audit.groupby("season").size()
+        verified = base.groupby("season").size()
+        unknown = audit[audit["Starter status"]=="Unknown"].groupby("season").size()
+        coverage = pd.DataFrame({"Completed team games":expected,"QB appearances":observed,"Verified starter appearances":verified,"Unknown QB appearances":unknown}).fillna(0)
+        coverage["Team games minus verified appearances"] = coverage["Completed team games"]-coverage["Verified starter appearances"]
+        st.dataframe(coverage.reset_index(),hide_index=True)
+        st.caption("Differences are diagnostic, not proof of missing games: zero-attempt starters, identifier mismatches, feed timing and duplicate records may affect counts.")
+        st.dataframe(audit.groupby(["season","Starter status"]).size().rename("Appearances").reset_index(),hide_index=True)
+    except Exception as e:
+        st.info(f"Coverage audit unavailable: {e}")
