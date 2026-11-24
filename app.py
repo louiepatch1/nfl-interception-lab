@@ -14,13 +14,37 @@ def load_schedule():
     schedule = read_schedule()
     return schedule, datetime.now(timezone.utc)
 
+def render_fixture_schedule(schedule, fetched_at, season):
+    st.caption("Schedule data via nflverse. Kickoff times are US Eastern.")
+    if schedule is None:
+        st.info("Schedule unavailable.")
+        return None, None
+    st.caption(f"Schedule fetched {fetched_at:%Y-%m-%d %H:%M} UTC.")
+    current = schedule.loc[schedule.season.eq(season) & schedule.game_type.eq("REG")].copy()
+    weeks = sorted(current.week.dropna().unique())
+    if not weeks:
+        st.info("Current season schedule unavailable.")
+        return None, None
+    current["Status"] = fixture_status(current, datetime.now(timezone.utc))
+    upcoming = current.loc[current.Status.eq("Upcoming"), "week"].dropna()
+    default = upcoming.min() if not upcoming.empty else weeks[-1]
+    week = st.selectbox("Fixture week", weeks, index=weeks.index(default))
+    games = current.loc[current.week.eq(week)]
+    fields = ["gameday", "gametime", "away_team", "home_team", "away_score", "home_score", "Status"]
+    st.dataframe(games[[field for field in fields if field in games]], hide_index=True)
+    return week, games
+
+
 year = datetime.now(timezone.utc).year
 seasons = st.sidebar.multiselect("Seasons", list(range(2023,year+1)), default=[year])
 if st.sidebar.button("Refresh source data"):
     load.clear()
     load_schedule.clear()
-if not seasons:
-    st.stop()
+try:
+    schedule, schedule_fetched = load_schedule()
+except Exception as e:
+    schedule, schedule_fetched = None, None
+    st.warning(f"Schedule metadata unavailable: {e}")
 frames = []
 times = []
 for season in seasons:
@@ -31,25 +55,24 @@ for season in seasons:
         times.append(t)
     except Exception as e:
         st.warning(f"{season}: source unavailable: {e}")
-if not frames:
-    st.stop()
-players = pd.concat(frames, ignore_index=True)
-try:
-    schedule, schedule_fetched = load_schedule()
-except Exception as e:
-    schedule = None
-    st.warning(f"Schedule metadata unavailable: {e}")
-audit = reconcile_appearances(players, schedule)
+audit = reconcile_appearances(pd.concat(frames, ignore_index=True), schedule) if frames else pd.DataFrame()
 d = audit.copy()
-st.caption(f"Oldest selected player data fetch: {min(times):%Y-%m-%d %H:%M} UTC. Refreshes on access after one hour. Source includes QB appearances with at least one pass attempt.")
+if times:
+    st.caption(f"Oldest selected player data fetch: {min(times):%Y-%m-%d %H:%M} UTC. Refreshes on access after one hour. Source includes QB appearances with at least one pass attempt.")
 cohort = st.sidebar.radio("QB appearances", ["All appearances","Schedule-matched starters only","Schedule-matched + inferred starters"])
-if cohort == "Schedule-matched starters only":
+if not audit.empty and cohort == "Schedule-matched starters only":
     d = d[d["Starter status"]=="Starter"].copy()
-if cohort == "Schedule-matched + inferred starters":
+if not audit.empty and cohort == "Schedule-matched + inferred starters":
     d = d[d["Reconciled status"].isin(["Starter","Inferred starter"])].copy()
 st.caption(f"Active sample: {cohort} — {len(d)} appearances. Unknown starter status is excluded from starter-only samples.")
+overview,qb,defence,fixtures,research = st.tabs(["Overview","QB explorer","Defence explorer","Weekly fixtures","Research"])
 if d.empty:
-    st.warning("No qualifying observations.")
+    with fixtures:
+        render_fixture_schedule(schedule, schedule_fetched, year)
+        st.info("Historical quarterback context is unavailable for the current selection.")
+    for tab in (overview, qb, defence, research):
+        with tab:
+            st.info("No qualifying quarterback observations. Check the season and cohort filters.")
     st.stop()
 def summary(data, group):
     out = data.groupby(group, dropna=False, observed=True).agg(games=("one_plus","size"), attempts=("attempts","sum"), interceptions=("interceptions","sum"), games_with_int=("one_plus","sum")).reset_index()
@@ -65,7 +88,6 @@ def summary(data, group):
     out["95% CI lower"] = (100*(center-half)).round(1)
     out["95% CI upper"] = (100*(center+half)).round(1)
     return out.rename(columns={"games":"Appearances","attempts":"Pass attempts","interceptions":"Interceptions","games_with_int":"Appearances with INT","Games with INT %":"Appearances with INT %","player_display_name":"Quarterback","opponent_team":"Opponent","season":"Season"})
-overview,qb,defence,fixtures,research = st.tabs(["Overview","QB explorer","Defence explorer","Weekly fixtures","Research"])
 with overview:
     a,b,c = st.columns(3)
     a.metric("QB appearances",len(d))
@@ -132,27 +154,10 @@ with defence:
     else:
         st.info("Opponent field unavailable in this source.")
 with fixtures:
-    st.caption("Schedule data via nflverse. Kickoff times are US Eastern.")
-    try:
-        if schedule is None:
-            raise ValueError("No validated schedule available")
-        st.caption(f"Schedule fetched {schedule_fetched:%Y-%m-%d %H:%M} UTC.")
-        current = schedule[(schedule.season==year)&(schedule.game_type=="REG")].copy()
-        if current.empty:
-            st.info("Current season schedule unavailable.")
-        else:
-            weeks = sorted(current.week.unique())
-            current["Status"] = fixture_status(current, datetime.now(timezone.utc))
-            upcoming = current[current.Status.eq("Upcoming")]
-            default = upcoming.week.min() if not upcoming.empty else weeks[-1]
-            week = st.selectbox("Fixture week",weeks,index=weeks.index(default))
-            games = current[current.week==week]
-            st.dataframe(games[[col for col in ["gameday","gametime","away_team","home_team","away_score","home_score","Status"] if col in games]],hide_index=True)
-    except Exception as e:
-        st.warning(f"Schedule unavailable: {e}")
+    week, games = render_fixture_schedule(schedule, schedule_fetched, year)
     st.subheader("Historical league context")
     period = st.selectbox("Historical period", ["Current season","Previous season","Selected seasons"], key="fixture_period")
-    if "week" in locals():
+    if week is not None:
         hist = d[(d.season<year)|((d.season==year)&(d.week<week))].copy()
         if period=="Current season":
             hist=hist[hist.season==year]
@@ -163,7 +168,7 @@ with fixtures:
             st.dataframe(summary(hist,"season"),hide_index=True)
         else:
             st.info("No observations for this period. Select additional seasons in the sidebar.")
-    if "games" in locals() and not games.empty and "hist" in locals():
+    if games is not None:
         st.subheader("Fixture team performance")
         options = games.reset_index(drop=True)
         choice = st.selectbox("Select fixture", list(options.index), format_func=lambda i: f"{options.loc[i,'away_team']} @ {options.loc[i,'home_team']}")

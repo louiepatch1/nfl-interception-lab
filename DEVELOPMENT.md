@@ -46,3 +46,10 @@ Each cohort uses its own outcome rows and warm-up window. The table reproduces d
 | 2024.parquet | 847569d194ca3d96b5efcf91e6eac5e18780fc47568a713fd545a82d29d155c1 |
 | 2025.parquet | 2a461becaa9adb3c93a3074a3a31f1e960162a50163371a2d34e28393b5fff10 |
 | 2026.parquet | 22e44090c9f32a9f3de18bda3e43bfa318cf553857d489d50b4e0b23b475681b |
+
+## Follow-up on 24 November 2026
+
+- Pull request [#1](https://github.com/louiepatch1/nfl-interception-lab/pull/1) merged with [passing main CI](https://github.com/louiepatch1/nfl-interception-lab/actions/runs/45305672530).
+- Weekly fixtures now render when player ingestion fails, the selected cohort is empty or no historical seasons are selected. Offline regression tests exercise the player-source failure and starter-filter rerun.
+- The nflverse source audit runs Wednesdays at 12:37 UTC and can be run on demand from GitHub Actions. It records historical coverage and baseline scores. From January through August it audits through the prior season to avoid requiring a new regular-season player file before September. Source freshness thresholds and trend alerts remain backlog items.
+- The Streamlit workspace presented a sign-in screen. Deployment recovery requires access to the Streamlit account that owns the app.

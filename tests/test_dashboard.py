@@ -21,5 +21,23 @@ class DashboardTests(unittest.TestCase):
             app.radio[0].set_value("Schedule-matched starters only").run()
             self.assertFalse(list(app.exception), str(list(app.exception)))
 
+    def test_fixtures_render_when_player_feed_is_unavailable(self):
+        year = datetime.now(timezone.utc).year
+        schedule = pd.DataFrame([dict(
+            season=year, week=1, game_type="REG", home_team="BUF", away_team="NYJ",
+            home_qb_id="a", away_qb_id="b", home_score=None, away_score=None,
+        )])
+        with patch("pandas.read_parquet", side_effect=OSError("Offline player feed")), patch(
+            "pandas.read_csv", return_value=schedule,
+        ):
+            app = AppTest.from_file(Path(__file__).resolve().parents[1] / "app.py").run()
+            self.assertFalse(list(app.exception))
+            self.assertEqual(app.tabs[3].label, "Weekly fixtures")
+            self.assertEqual(app.tabs[3].dataframe[0].value.iloc[0]["home_team"], "BUF")
+            app.radio[0].set_value("Schedule-matched starters only").run()
+            self.assertFalse(list(app.exception))
+            self.assertEqual(app.tabs[3].dataframe[0].value.iloc[0]["away_team"], "NYJ")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,39 @@
+name: nflverse source audit
+
+on:
+  schedule:
+    - cron: '37 12 * * 3'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/source-audit.yml
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - name: Audit source coverage and league baselines
+        shell: bash
+        run: |
+          last_season=$(date -u +%Y)
+          month=$(date -u +%-m)
+          if (( month < 9 )); then
+            last_season=$((last_season - 1))
+          fi
+          python audit_history.py $(seq 2023 "$last_season") | tee source-audit.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nflverse-source-audit
+          path: source-audit.txt
+          retention-days: 30
