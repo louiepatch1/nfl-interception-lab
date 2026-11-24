@@ -172,6 +172,60 @@ with fixtures:
             st.dataframe(summary(hist,"season"),hide_index=True)
         else:
             st.info("No observations for this period. Select additional seasons in the sidebar.")
+    if "games" in locals() and not games.empty and "hist" in locals():
+        st.subheader("Fixture historical context")
+        options = games.reset_index(drop=True)
+        choice = st.selectbox("Select fixture", list(options.index), format_func=lambda i: f"{options.loc[i,'away_team']} @ {options.loc[i,'home_team']}")
+        game = options.loc[choice]
+        st.caption("Historical team aggregates only; not projected lineups or game predictions. Active season, period and QB cohort filters apply.")
+        team_col = next((x for x in ["team","recent_team"] if x in hist.columns),None)
+        if team_col and "opponent_team" in hist.columns:
+            cols = st.columns(2)
+            for col, team in zip(cols,[game.away_team,game.home_team]):
+                with col:
+                    st.subheader(team)
+                    offense = hist[hist[team_col]==team].copy()
+                    defense = hist[hist.opponent_team==team].copy()
+                    st.markdown("**Historical passing profile**")
+                    if not offense.empty:
+                        st.dataframe(summary(offense,"Venue"),hide_index=True)
+                        st.caption(f"Passing sample: {len(offense)} QB appearances.")
+                    else:
+                        st.info("No passing observations in selected period.")
+                    st.markdown("**Historical defensive profile**")
+                    if not defense.empty:
+                        st.dataframe(summary(defense,"Venue"),hide_index=True)
+                        sack_col = next((x for x in ["sacks_suffered","passing_sacks","sacks"] if x in defense.columns),None)
+                        if sack_col:
+                            valid = defense.dropna(subset=[sack_col])
+                            denom = valid.attempts.sum()+valid[sack_col].sum()
+                            if denom>0:
+                                st.metric("Historical sacks per 100 attempts plus sacks",f"{100*valid[sack_col].sum()/denom:.2f}")
+                                st.caption(f"Sack sample: {len(valid)} opposing QB appearances.")
+                        st.caption("Venue in defensive table refers to the opposing quarterback's venue.")
+                    else:
+                        st.info("No defensive observations in selected period.")
+        else:
+            st.info("Team identifiers unavailable.")
+        st.subheader("Historical completed game context")
+        past = schedule[(schedule.game_type=="REG") & (schedule.season.isin(seasons)) & ((schedule.season<year)|((schedule.season==year)&(schedule.week<week)))].dropna(subset=["home_score","away_score"]).copy()
+        if period=="Current season":
+            past=past[past.season==year]
+        elif period=="Previous season":
+            past=past[past.season==year-1]
+        rows=[]
+        for team in [game.away_team,game.home_team]:
+            for venue in ["Home","Away"]:
+                side=venue.lower()
+                other="away" if side=="home" else "home"
+                sample=past[past[side+"_team"]==team]
+                if not sample.empty:
+                    margin=sample[side+"_score"]-sample[other+"_score"]
+                    rows.append({"Team":team,"Venue":venue,"Completed games":len(sample),"Average points scored":round(sample[side+"_score"].mean(),1),"Average points allowed":round(sample[other+"_score"].mean(),1),"Average scoring margin":round(margin.mean(),1)})
+        if rows:
+            st.dataframe(pd.DataFrame(rows),hide_index=True)
+        else:
+            st.info("No completed games in selected period.")
 with research:
     st.subheader("Data quality")
     st.caption("Starter status uses schedule QB identifiers where available. Unknown records are not inferred. Coverage is limited to appearances with at least one pass attempt.")
