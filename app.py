@@ -27,10 +27,15 @@ def load(season):
             errors.append(str(e))
     raise RuntimeError("; ".join(errors))
 
+@st.cache_data(ttl=3600, show_spinner=False)
+def load_schedule():
+    return pd.read_csv(BASE + "schedules/games.csv")
+
 year = datetime.now(timezone.utc).year
 seasons = st.sidebar.multiselect("Seasons", list(range(2023,year+1)), default=[year])
 if st.sidebar.button("Refresh source data"):
     load.clear()
+    load_schedule.clear()
 if not seasons:
     st.stop()
 frames = []
@@ -54,20 +59,31 @@ if d.empty:
     st.stop()
 def summary(data, group):
     out = data.groupby(group, dropna=False).agg(games=("one_plus","size"), attempts=("attempts","sum"), interceptions=("interceptions","sum"), games_with_int=("one_plus","sum")).reset_index()
+    out["Attempts per appearance"] = (out.attempts/out.games).round(1)
     out["INT per attempt %"] = (100*out.interceptions/out.attempts).round(2)
     out["Games with INT %"] = (100*out.games_with_int/out.games).round(1)
     return out
-overview,qb,defence,research = st.tabs(["Overview","QB explorer","Defence explorer","Research"])
+overview,qb,defence,fixtures,research = st.tabs(["Overview","QB explorer","Defence explorer","Weekly fixtures","Research"])
 with overview:
     a,b,c = st.columns(3)
     a.metric("QB appearances",len(d))
     b.metric("Interceptions",int(d.interceptions.sum()))
     c.metric("Appearances with INT",f"{d.one_plus.mean():.1%}")
     st.dataframe(summary(d,"season"),hide_index=True)
+    st.subheader("All quarterback statistics")
+    minimum = st.slider("Minimum appearances",1,30,5)
+    ranks = summary(d,"player_display_name")
+    st.dataframe(ranks[ranks.games>=minimum],hide_index=True)
 with qb:
     player = st.selectbox("Quarterback",sorted(d.player_display_name.dropna().unique()))
     p = d[d.player_display_name==player].sort_values(["season","week"])
     st.dataframe(summary(p,"season"),hide_index=True)
+    st.subheader("Recent appearances")
+    windows = []
+    for n in [4,8,16]:
+        sample = p.tail(n)
+        windows.append({"Window":f"Last {n}", "Appearances":len(sample), "Attempts per appearance":round(sample.attempts.mean(),1), "INT per attempt %":round(100*sample.interceptions.sum()/sample.attempts.sum(),2), "Appearances with INT %":round(100*sample.one_plus.mean(),1)})
+    st.dataframe(pd.DataFrame(windows),hide_index=True)
     p["Game"] = p.season.astype(str)+" W"+p.week.astype(str)
     st.bar_chart(p.set_index("Game")["interceptions"])
     st.dataframe(p[[c for c in ["season","week","recent_team","team","opponent_team","attempts","interceptions"] if c in p]],hide_index=True)
@@ -76,6 +92,22 @@ with defence:
         st.dataframe(summary(d,"opponent_team"),hide_index=True)
     else:
         st.info("Opponent field unavailable in this source.")
+with fixtures:
+    st.caption("Official schedule data via nflverse. Fixture listing only; no projected starters or betting signals.")
+    try:
+        schedule = load_schedule()
+        current = schedule[(schedule.season==year)&(schedule.game_type=="REG")].copy()
+        if current.empty:
+            st.info("Current season schedule unavailable.")
+        else:
+            weeks = sorted(current.week.dropna().unique())
+            upcoming = current[current.home_score.isna()]
+            default = upcoming.week.min() if not upcoming.empty else weeks[-1]
+            week = st.selectbox("Fixture week",weeks,index=weeks.index(default))
+            games = current[current.week==week]
+            st.dataframe(games[[col for col in ["gameday","gametime","away_team","home_team","away_score","home_score"] if col in games]],hide_index=True)
+    except Exception as e:
+        st.warning(f"Schedule unavailable: {e}")
 with research:
     st.caption("Retrospective associations only. Actual pass attempts are not pre-game forecasts.")
     d["Attempt band"] = pd.cut(d.attempts,[0,10,20,30,40,50,float("inf")])
