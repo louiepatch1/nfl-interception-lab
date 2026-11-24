@@ -110,7 +110,26 @@ with overview:
 with qb:
     player = st.selectbox("Quarterback",sorted(d.player_display_name.dropna().unique()))
     p = d[d.player_display_name==player].sort_values(["season","week"])
-    st.dataframe(summary(p,"season"),hide_index=True)
+    st.subheader("Current-season performance")
+    current_qb = p[p.season==year]
+    current_league = d[d.season==year]
+    if not current_qb.empty:
+        a,b,c1,c2 = st.columns(4)
+        a.metric("Appearances",len(current_qb))
+        b.metric("Interceptions",int(current_qb.interceptions.sum()))
+        c1.metric("Pass attempts per appearance",f"{current_qb.attempts.mean():.1f}")
+        c2.metric("Appearances with INT",f"{current_qb.one_plus.mean():.1%}")
+        st.caption("Current-season comparison uses the same active QB cohort for the player and league.")
+        comparison = pd.DataFrame({"Metric":["Appearances with INT (%)","INT per attempt (%)","Attempts per appearance"],"Quarterback":[100*current_qb.one_plus.mean(),100*current_qb.interceptions.sum()/current_qb.attempts.sum(),current_qb.attempts.mean()],"League":[100*current_league.one_plus.mean(),100*current_league.interceptions.sum()/current_league.attempts.sum(),current_league.attempts.mean()]})
+        st.dataframe(comparison.round(2),hide_index=True)
+        st.subheader("Current-season game log")
+        fields=[x for x in ["week","opponent_team","Venue","attempts","interceptions","Starter status"] if x in current_qb.columns]
+        st.dataframe(current_qb.sort_values("week",ascending=False)[fields].rename(columns={"week":"Week","opponent_team":"Opponent","attempts":"Pass attempts","interceptions":"Interceptions"}),hide_index=True)
+        st.bar_chart(current_qb.groupby("week").interceptions.sum().rename("Interceptions"))
+    else:
+        st.info("No current-season appearances in the active sample. Check the season and cohort filters.")
+    with st.expander("Historical season comparison"):
+        st.dataframe(summary(p,"season"),hide_index=True)
     st.caption(f"Selected-season league benchmark: {100*d.interceptions.sum()/d.attempts.sum():.2f}% interceptions per attempt across {len(d)} QB appearances.")
     st.subheader("Home vs away (schedule designation)")
     st.dataframe(summary(p,"Venue"),hide_index=True)
