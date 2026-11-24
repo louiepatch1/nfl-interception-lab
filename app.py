@@ -336,3 +336,28 @@ with research:
         st.dataframe(audit.groupby(["season","Starter status"]).size().rename("Appearances").reset_index(),hide_index=True)
     except Exception as e:
         st.info(f"Coverage audit unavailable: {e}")
+
+    with st.expander("Individual game reconciliation", expanded=True):
+        try:
+            records=[]
+            team_col=next((x for x in ["team","recent_team"] if x in audit.columns),None)
+            if not team_col or "player_id" not in audit.columns:
+                st.info("Required identifiers unavailable.")
+            else:
+                for _,g in completed.iterrows():
+                    for side in ["home","away"]:
+                        team=g[side+"_team"]
+                        expected_id=g.get(side+"_qb_id")
+                        sample=audit[(audit.season==g.season)&(audit.week==g.week)&(audit[team_col]==team)]
+                        matched=sample[sample.player_id==expected_id]
+                        if len(matched)!=1:
+                            records.append({"Season":g.season,"Week":g.week,"Team":team,"Schedule QB":g.get(side+"_qb_name"),"Schedule QB ID":expected_id,"Observed QBs":"; ".join(sample.player_display_name.astype(str)),"Observed IDs":"; ".join(sample.player_id.astype(str)),"Matching records":len(matched),"Diagnostic":"No qualifying QB rows" if sample.empty else "Missing schedule ID" if pd.isna(expected_id) else "No matching qualifying QB ID" if matched.empty else "Duplicate matching records"})
+                if records:
+                    issues=pd.DataFrame(records)
+                    st.dataframe(issues,hide_index=True)
+                    st.download_button("Download reconciliation CSV",issues.to_csv(index=False),"starter_reconciliation.csv","text/csv")
+                else:
+                    st.success("No discrepancies found in completed game identifier matches.")
+                st.caption("This audit does not infer starters or change classifications. A missing match may reflect zero attempts, source omissions or identifier errors.")
+        except Exception as e:
+            st.warning(f"Reconciliation unavailable: {e}")
