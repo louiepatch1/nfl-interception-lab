@@ -52,6 +52,26 @@ if not frames:
     st.stop()
 d = pd.concat(frames, ignore_index=True)
 d = d[(d.position=="QB") & (d.season_type=="REG") & (d.attempts>0)].copy()
+# Match historical schedule starter IDs, never infer starters from passing volume.
+d["Starter status"] = "Unknown"
+d["Venue"] = "Unknown"
+try:
+    s = load_schedule()
+    team_col = next((x for x in ["team","recent_team"] if x in d.columns),None)
+    if team_col and {"home_qb_id","away_qb_id","home_team","away_team","season","week"}.issubset(s.columns):
+        home = s[["season","week","home_team","home_qb_id"]].rename(columns={"home_team":"join_team","home_qb_id":"starter_id"})
+        home["venue_join"] = "Home"
+        away = s[["season","week","away_team","away_qb_id"]].rename(columns={"away_team":"join_team","away_qb_id":"starter_id"})
+        away["venue_join"] = "Away"
+        lookup = pd.concat([home,away],ignore_index=True).drop_duplicates(["season","week","join_team"],keep=False)
+        d = d.merge(lookup,left_on=["season","week",team_col],right_on=["season","week","join_team"],how="left",validate="many_to_one")
+        d["Venue"] = d.venue_join.fillna("Unknown")
+        if "player_id" in d:
+            known = d.starter_id.notna() & d.player_id.notna()
+            d.loc[known,"Starter status"] = "Non-starter"
+            d.loc[known & (d.player_id==d.starter_id),"Starter status"] = "Starter"
+except Exception as e:
+    st.warning(f"Starter metadata unavailable: {e}")
 d["one_plus"] = (d.interceptions>0).astype(int)
 st.caption(f"Oldest selected source fetch: {min(times):%Y-%m-%d %H:%M} UTC. Refreshes on access after one hour. Includes all QB appearances with a pass attempt, not just starters.")
 if d.empty:
@@ -124,7 +144,11 @@ with fixtures:
         else:
             st.info("No observations for this period. Select additional seasons in the sidebar.")
 with research:
+    st.subheader("Data quality")
+    st.caption("Starter status uses schedule QB identifiers where available. Unknown records are not inferred. Coverage is limited to appearances with at least one pass attempt.")
+    st.dataframe(d.groupby(["season","Starter status"],dropna=False).size().rename("Appearances").reset_index(),hide_index=True)
+    st.dataframe(d.groupby(["season","Venue"],dropna=False).size().rename("Appearances").reset_index(),hide_index=True)
     st.caption("Retrospective associations only. Actual pass attempts are not pre-game forecasts.")
     d["Attempt band"] = pd.cut(d.attempts,[0,10,20,30,40,50,float("inf")])
     st.dataframe(summary(d,"Attempt band"),hide_index=True)
-    st.markdown("Source: [nflverse](https://github.com/nflverse/nflverse-data/releases). Historical odds and starter identification are not yet included.")
+    st.markdown("Source: [nflverse](https://github.com/nflverse/nflverse-data/releases). Historical odds are not included. Starter metadata coverage is reported above.")
