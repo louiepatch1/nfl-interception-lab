@@ -1,0 +1,48 @@
+# Development backlog and decisions
+
+## Backlog
+
+| Priority | Status | Requirement |
+|---|---|---|
+| 1 | Implemented | Fix Streamlit AppTest path and cover ingestion, starter reconciliation, chronology, calibration and fixture status offline. |
+| 1 | Blocked on access | Verify the hosted app and deployment revision. On 24 November 2026, the app URL redirected to Streamlit's access-or-not-found page. Confirm deployment and viewer permissions in Community Cloud. |
+| 2 | In progress | Isolate nflverse ingestion and reconciliation. Add feed publication timestamps, bounded retries, stale-data detection, and automated schema and coverage monitoring. |
+| 3 | In progress | Reproduce original coverage and retrospective baseline. Add common-target benchmark comparisons, paired uncertainty estimates respecting game and QB dependence, point-in-time source availability, and a final untouched holdout before evaluating individual probability models. |
+| 4 | In progress | Show schedule retrieval time, distinguish kickoff from score availability, and flag unconfirmed starters. Add season rollover handling, fixture usability when player data is unavailable, and provenance for any future lineup source. |
+| 5 | Pending | Identify a permitted historical QB interception prop dataset with timestamped two-sided quotes. Establish settlement rules, match coverage, and pre-kickoff deduplication before comparing de-vigged prices on the same held-out outcomes. |
+| 6 | Pending | Verify the deployment against a known revision and add automated health checks once access is available. |
+
+## Decision log
+
+- 24 November 2026. A schedule ID match is labelled schedule-matched. Inference requires exactly one qualifying QB, an available schedule QB ID and one unambiguous completed regular-season team-game. Multiple candidates remain unresolved. Coverage counts schedule team-games and separates missing QB rows from ID mismatches.
+- 24 November 2026. Exact duplicate player rows are deduplicated. Conflicting appearance keys and invalid interception counts reject the source rather than inflate counts or assign false zero outcomes. Schedule ambiguity suppresses classification for the affected team-week.
+- 24 November 2026. The league benchmark pools earlier selected season-weeks and starts scoring at the first week with at least 100 prior appearances. The 50% benchmark is scored on the same outcomes. The retrospective starter sample uses completed-game schedule data. Source publication timing, late corrections and pregame starter knowledge are outside this evaluation.
+- 24 November 2026. Fixture status uses Eastern kickoff and completed scores separately. An elapsed kickoff with missing scores is shown as final score pending. Retrieval time measures when the app fetched the schedule.
+
+## Test results
+
+- Initial GitHub Actions run [45304410819](https://github.com/louiepatch1/nfl-interception-lab/actions/runs/45304410819) installed dependencies and passed compilation and dependency checks. Unittest failed because Streamlit resolved the app path against the tests directory.
+- Local Python 3.12, Streamlit 1.67.0, pandas 2.3.3 and PyArrow 26.0.1. Compilation, dependency check and nine offline tests pass.
+- A local run loaded the upstream schedule and player feeds and rendered all five tabs. The hosted deployment remains unverified because of the access-or-not-found response.
+
+## Historical reproduction
+
+Run `python audit_history.py 2023 2024 2025 2026` from the checkout. To rerun using previously downloaded inputs, supply `--snapshot PATH` with `games.csv` and a `YEAR.parquet` for each selected season.
+
+Snapshot retrieved from the nflverse releases on 24 November 2026. It contained 1,956 completed team-games and 1,905 schedule matches. All 51 discrepancies were ID mismatches, with 48 sole candidates and three games with two candidates.
+
+| Cohort | Appearances | Held out | Brier | Constant 50% Brier |
+|---|---:|---:|---:|---:|
+| All appearances | 2,257 | 2,150 | 0.248484 | 0.250000 |
+| Schedule-matched | 1,905 | 1,777 | 0.250336 | 0.250000 |
+| Schedule-matched + inferred | 1,953 | 1,825 | 0.250370 | 0.250000 |
+
+Each cohort uses its own outcome rows and warm-up window. The table reproduces descriptive results. It cannot establish that one cohort or estimator is better than another on common outcomes. The schedule-matched baseline did not beat a constant 50% on this sample.
+
+| Input | SHA-256 |
+|---|---|
+| games.csv | 167b5077fb4426b0972f25f43cb1c1206215c5dd87aded8f0c5755007f7ed2cd |
+| 2023.parquet | ac776fbd7c9fefdb4069b72304f4c5fa05ae417acd49f6e4e27be14b9d7a4bbc |
+| 2024.parquet | 847569d194ca3d96b5efcf91e6eac5e18780fc47568a713fd545a82d29d155c1 |
+| 2025.parquet | 2a461becaa9adb3c93a3074a3a31f1e960162a50163371a2d34e28393b5fff10 |
+| 2026.parquet | 22e44090c9f32a9f3de18bda3e43bfa318cf553857d489d50b4e0b23b475681b |

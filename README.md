@@ -1,2 +1,12 @@
-# nfl-interception-lab
-NFL interception analytics and statistical research platform.
+# NFL Interception Lab
+
+A Streamlit dashboard for historical quarterback interceptions, weekly NFL fixtures and retrospective probability research.
+
+```sh
+python -m pip install -r requirements.txt
+python -m streamlit run app.py
+python -m unittest discover -s tests -v
+python audit_history.py 2023 2024 2025 2026
+```
+
+The dashboard and audit use [nflverse](https://github.com/nflverse/nflverse-data/releases). The unit tests run offline. See the [handover](PROJECT_HANDOVER.md) for project scope and the [development log](DEVELOPMENT.md) for the current backlog, test results and research decisions.
