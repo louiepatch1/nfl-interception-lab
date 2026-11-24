@@ -334,8 +334,13 @@ with research:
         st.dataframe(summary(base,"season"),hide_index=True)
 
     st.subheader("Reconciled starter classifications")
-    st.caption("Inferred starter means the only qualifying QB row for a team-week with a mismatching schedule ID; this is not independent confirmation. Multiple candidates remain unresolved. Validation below retains the original verified-only cohort.")
+    st.caption("Inferred starter means the only qualifying QB row for a team-week with a mismatching schedule ID; this is not independent confirmation. Multiple candidates remain unresolved. Historical baseline validation retains the original verified-only cohort.")
     st.dataframe(audit.groupby(["season","Reconciled status"]).size().rename("Appearances").reset_index(),hide_index=True)
+    st.subheader("Starter classification sensitivity")
+    sensitivity = audit[audit["Reconciled status"].isin(["Starter","Inferred starter"])].copy()
+    if not sensitivity.empty:
+        st.dataframe(summary(sensitivity,"Reconciled status"),hide_index=True)
+        st.caption("Compare observed outcomes in schedule-matched and inferred samples; differences may reflect selection bias.")
     st.subheader("Historical starter coverage audit")
     try:
         sched = load_schedule()
