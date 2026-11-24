@@ -186,6 +186,12 @@ with fixtures:
                     st.subheader(team)
                     offense = hist[hist[team_col]==team].copy()
                     defense = hist[hist.opponent_team==team].copy()
+                    st.markdown("**Quarterback season statistics**")
+                    if not offense.empty:
+                        st.dataframe(summary(offense,"player_display_name"),hide_index=True)
+                        with st.expander("Quarterback weekly game logs"):
+                            fields=[x for x in ["season","week","player_display_name","opponent_team","Venue","attempts","interceptions","Starter status"] if x in offense.columns]
+                            st.dataframe(offense.sort_values(["season","week"],ascending=False)[fields],hide_index=True)
                     st.markdown("**Passing performance — selected period**")
                     if not offense.empty:
                         a,b=st.columns(2)
