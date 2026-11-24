@@ -311,3 +311,12 @@ with research:
         st.line_chart(weeks.set_index("Week")[["Baseline","Observed frequency"]]*100)
     else:
         st.info("Select more seasons to provide sufficient earlier starter observations.")
+
+    st.subheader("Historical consistency across seasons")
+    st.caption("Descriptive comparison of verified starter appearances. Differences are not necessarily causal or predictive.")
+    if not base.empty:
+        season_venue = summary(base,["season","Venue"])
+        st.dataframe(season_venue,hide_index=True)
+        st.line_chart(season_venue.pivot(index="Season",columns="Venue",values="Appearances with INT %"))
+        st.subheader("Season-to-season league variation")
+        st.dataframe(summary(base,"season"),hide_index=True)
