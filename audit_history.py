@@ -7,6 +7,7 @@ import pandas as pd
 
 from data import load_player_stats, prepare_player_stats, read_schedule, reconcile_appearances, starter_coverage
 from matchup import evaluate_matchups, performance
+from model import add_game_context, calibration, replay, scorecard
 from research import chronological_baseline, paired_baseline_scores
 
 
@@ -56,6 +57,22 @@ def main():
     predictions = evaluate_matchups(appearances.loc[matched])
     print("\nChronological matchup model performance")
     print(performance(predictions).to_string(index=False) if not predictions.empty else "Insufficient matchup history.")
+    if min(seasons) > 2018:
+        print("\nAttempts model scorecard needs seasons from 2018 (see EVALUATION_PROTOCOL.md).")
+        return
+    starts = add_game_context(appearances.loc[matched], schedule)
+    scored = replay(starts)
+    previous = evaluate_matchups(starts)[["season", "week", "player_id", "Model"]]
+    scored = scored.merge(previous.rename(columns={"Model": "Previous model"}), on=["season", "week", "player_id"], how="left")
+    scored = scored.dropna(subset=["Previous model"]).rename(columns={"Probability": "Attempts model"})
+    print("\nAttempts model scorecard (log loss vs constant 50%, week-clustered 95% interval)")
+    pd.set_option("display.width", 200)
+    print(scorecard(scored, ["Attempts model", "Previous model", "League"]).round(5).to_string(index=False))
+    for period in ["Tuning", "Validation", "Inspected 2026", "Test"]:
+        sample = scored.loc[scored.Period.eq(period)]
+        if not sample.empty:
+            print(f"\nCalibration, {period}")
+            print(calibration(sample.one_plus, sample["Attempts model"]).round(3).to_string(index=False))
 
 
 if __name__ == "__main__":

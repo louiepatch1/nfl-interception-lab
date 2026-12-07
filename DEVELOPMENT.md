@@ -14,6 +14,9 @@
 
 ## Decision log
 
+- 7 December 2026. Evaluation protocol locked in EVALUATION_PROTOCOL.md before tuning: history from 2018, tuning 2020–2024, validation 2025, test from 2026 week 14. Log loss is the primary metric, with week-clustered bootstrap intervals.
+- 7 December 2026. Attempts model replaces the equal-weight QB/defence average as the app's estimate. Settings chosen on tuning only by grid search (tune_model.py): kq 3200, kd 2400, ka 8, decay 0.3 per season, g 0.01. The heavy QB shrinkage means individual QB interception rates carry little stable signal; most of the gain comes from expected volume, game script and defence.
+
 - 24 November 2026. A schedule ID match is labelled schedule-matched. Inference requires exactly one qualifying QB, an available schedule QB ID and one unambiguous completed regular-season team-game. Multiple candidates remain unresolved. Coverage counts schedule team-games and separates missing QB rows from ID mismatches.
 - 24 November 2026. Exact duplicate player rows are deduplicated. Conflicting appearance keys and invalid interception counts reject the source rather than inflate counts or assign false zero outcomes. Schedule ambiguity suppresses classification for the affected team-week.
 - 24 November 2026. The league benchmark pools earlier selected season-weeks and starts scoring at the first week with at least 100 prior appearances. The 50% benchmark is scored on the same outcomes. The retrospective starter sample uses completed-game schedule data. Source publication timing, late corrections and pregame starter knowledge are outside this evaluation.
@@ -79,3 +82,24 @@ On the recorded 2023–2026 snapshot, the model scored 0.249490 across 1,777 hel
 Market import tests use synthetic quotes because the repository lacks a verified historical prop dataset. The upload keeps the latest unambiguous strictly pre-kickoff quote per sportsbook and QB-game, and requires ISO 8601 quote times with an explicit offset. The scores describe observed 1+ interception outcomes on matched QB starts. They do not model voids, returns or sportsbook-specific settlement.
 
 Local verification passed 13 unit and dashboard tests and a smoke test against recorded nflverse feeds with 109 upcoming fixtures. The smoke test verified the new entry tab, two matchup rows with probabilities, model research and the odds upload control.
+
+## Sprint on 7 December 2026: attempts model and one-table weekly view
+
+| Requirement | Delivered | Remaining gap |
+|---|---|---|
+| Statistically grounded probabilities | Attempts model: QB rate per attempt × defence factor × expected attempts × game-script factor, using 2018+ history, the schedule spread and total | Spread/total in the feed are late lines; no pressure, weather or depth-chart inputs |
+| Honest validation | Locked protocol, log loss and Brier, week-clustered 95% intervals, by period and season, calibration by band | Untouched test period starts week 14 of 2026 and needs several weeks to mean anything |
+| Weekly interface | One table for every QB in the selected week, with starter confidence, P(1+ INT), fair decimal odds, expected attempts and actual results | No injury or depth chart feed; confidence relies on schedule listing and last start |
+| Market comparison | Upload now compares against the attempts model | Still no timestamped historical prop odds dataset |
+
+Scores on the nflverse feed retrieved 7 December 2026 (log loss; constant 50% = 0.69315):
+
+| Period | Starts | Attempts model | Previous model | League rate | Attempts model vs 50%, 95% interval |
+|---|---:|---:|---:|---:|---|
+| Tuning 2020–2024 | 2,639 | 0.68934 | 0.69250 | 0.69343 | −0.0078 to +0.0001 |
+| Validation 2025 | 537 | 0.68263 | 0.68857 | 0.69387 | −0.0192 to −0.0008 |
+| Inspected 2026 W1–13 | 372 | 0.69465 | 0.68982 | 0.69295 | −0.0090 to +0.0131 |
+
+The validation result favours the model over 50% and both other forecasts. 2026 weeks 1–13 do not, and the gain over 50% is small everywhere: about 1–1.5 percentage points of skill. No market edge is shown. Local verification: 21 offline tests pass; a headless run of the app against the live feeds rendered the 2026 week 14 table (30 QB rows) and the Research scorecard with no exceptions.
+
+Next: starter uncertainty from an injury or depth-chart source, a historical odds dataset, and weekly tracking of the untouched test period.

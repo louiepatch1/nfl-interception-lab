@@ -17,6 +17,7 @@ For a schedule-matched starting QB in a regular-season game, what is the probabi
 | Warm-up | 2018–2019 | History only, never scored |
 | Tuning | 2020–2024 | Choose model settings by mean log loss |
 | Validation | 2025 | Scored once with the settings chosen on tuning |
+| Inspected 2026 | 2026 weeks 1–13 | Reported, but already looked at, so not a clean test |
 | Test | 2026 week 14 onward, and later seasons | Untouched. Never used to choose or change anything |
 
 Disclosure: before this protocol, exploratory runs on 7 December 2026 looked at aggregate 2023–2026 week 13 scores for a few similar model variants. 2020–2022 and the test period were not looked at. The validation season (2025) is therefore not fully fresh. The test period is the only clean evaluation.

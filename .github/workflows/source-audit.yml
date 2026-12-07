@@ -15,7 +15,7 @@ permissions:
 jobs:
   audit:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -31,7 +31,7 @@ jobs:
           if (( month < 9 )); then
             last_season=$((last_season - 1))
           fi
-          python audit_history.py $(seq 2023 "$last_season") | tee source-audit.txt
+          python audit_history.py $(seq 2018 "$last_season") | tee source-audit.txt
       - uses: actions/upload-artifact@v4
         with:
           name: nflverse-source-audit
