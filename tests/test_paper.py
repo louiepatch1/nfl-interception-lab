@@ -2,7 +2,8 @@ import unittest
 
 import pandas as pd
 
-from paper import forecast_scores, latest_forecasts, paper_bets, paper_summary, settle, value_check
+from paper import (blend_weight, first_forecasts, forecast_scores, latest_forecasts, movement_summary, paper_bets,
+                   paper_summary, price_movement, settle, value_check)
 
 KICKOFFS = pd.DataFrame([dict(game_id="g1", kickoff=pd.Timestamp("2026-12-13 13:00", tz="America/New_York")),
                          dict(game_id="g2", kickoff=pd.Timestamp("2026-12-20 13:00", tz="America/New_York"))])
@@ -58,6 +59,50 @@ class PaperTests(unittest.TestCase):
         self.assertEqual(scores.loc[("All settled", "Model"), "QB-games"], 2)
         self.assertEqual(scores.loc[("With market price", "Market (no-vig)"), "QB-games"], 1)
         self.assertAlmostEqual(scores.loc[("With market price", "Model"), "Brier"], 0.16)
+
+    def test_first_forecast_is_earliest_before_kickoff(self):
+        ledger = pd.DataFrame([ledger_row(frozen_at_utc="2026-12-13T15:30:00Z", **{"P(1+ INT)": 0.55}), ledger_row()])
+        self.assertAlmostEqual(first_forecasts(ledger, KICKOFFS)["P(1+ INT)"].iloc[0], 0.6)
+
+    def test_price_movement_and_closing_line_value(self):
+        # Kickoff 2026-12-13 18:00 UTC. Opening: 2.10/1.75 at freeze; closing: 1.80/2.00 at 17:30 UTC.
+        def quote(captured, over, under, book="a"):
+            return dict(game_id="g1", player_id="qa", sportsbook=book, point=0.5, captured_at_utc=captured,
+                        over_decimal=over, under_decimal=under)
+        odds = pd.DataFrame([quote("2026-12-10T19:05:00Z", 2.10, 1.75), quote("2026-12-13T17:30:00Z", 1.80, 2.00),
+                             quote("2026-12-13T18:30:00Z", 3.0, 1.3)])  # after kickoff: ignored
+        forecasts = first_forecasts(pd.DataFrame([ledger_row()]), KICKOFFS)
+        moves = price_movement(forecasts, odds, KICKOFFS)
+        self.assertEqual(len(moves), 1)
+        row = moves.iloc[0]
+        opening, closing = (1 / 2.10) / (1 / 2.10 + 1 / 1.75), (1 / 1.80) / (1 / 1.80 + 1 / 2.00)
+        self.assertAlmostEqual(row["Opening market P"], opening)
+        self.assertAlmostEqual(row["Move towards model"], closing - opening)  # model 0.6 above market; market rose
+        self.assertEqual(row["Value flag"], "Over 0.5")  # 0.6 × 2.10 − 1 = +26%
+        self.assertAlmostEqual(row["Closing line value"], 2.10 * closing - 1)
+        summary = movement_summary(moves)
+        self.assertEqual(summary["Share moved towards model"], 1.0)
+
+    def test_price_movement_needs_a_later_closing_snapshot(self):
+        odds = pd.DataFrame([dict(game_id="g1", player_id="qa", sportsbook="a", point=0.5,
+                                  captured_at_utc="2026-12-10T19:05:00Z", over_decimal=2.1, under_decimal=1.75)])
+        forecasts = first_forecasts(pd.DataFrame([ledger_row()]), KICKOFFS)
+        self.assertTrue(price_movement(forecasts, odds, KICKOFFS).empty)
+        self.assertEqual(movement_summary(price_movement(forecasts, odds, KICKOFFS)), {})
+
+    def test_blend_weight_prefers_the_better_forecast(self):
+        import numpy as np
+        rng = np.random.default_rng(1)
+        truth = rng.uniform(0.3, 0.7, 400)
+        y = (rng.uniform(size=400) < truth).astype(float)
+        settled = pd.DataFrame({"season": 2026, "week": np.arange(400) // 20, "game_id": [f"g{i}" for i in range(400)],
+                                "player_id": "q", "P(1+ INT)": truth, "Result": np.where(y == 1, "1+ INT", "No INT"),
+                                "one_plus": y})
+        market = settled[["game_id", "player_id"]].assign(**{"Market P(1+ INT)": 0.5})
+        self.assertGreaterEqual(blend_weight(settled, market)["Best model weight"], 0.7)
+        noisy = settled.assign(**{"P(1+ INT)": rng.uniform(0.2, 0.8, 400)})
+        market_good = settled[["game_id", "player_id"]].assign(**{"Market P(1+ INT)": truth})
+        self.assertLessEqual(blend_weight(noisy, market_good)["Best model weight"], 0.2)
 
     def test_value_check_threshold(self):
         self.assertEqual(value_check(0.53, 2.0, 1.8)[0], "Value: over 0.5 at 2.00")

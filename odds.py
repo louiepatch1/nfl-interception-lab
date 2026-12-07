@@ -14,6 +14,7 @@ import pandas as pd
 ODDS_FILE = Path(__file__).resolve().parent / "data" / "odds" / "interception_odds.csv"
 API = "https://api.the-odds-api.com/v4/sports/americanfootball_nfl"
 MARKET = "player_pass_interceptions"
+CLOSING_WINDOW = timedelta(minutes=60)  # the closing snapshot is taken within this time before kickoff
 COLUMNS = ["quoted_at_utc", "captured_at_utc", "event_id", "commence_time", "game_id", "team", "player_id",
            "player_name", "sportsbook", "point", "over_decimal", "under_decimal"]
 
@@ -90,17 +91,23 @@ def parse_event(event, schedule, roster, captured_at):
     return rows
 
 
-def capture(api_key, schedule, roster, now=None, days_ahead=4, get=None):
-    """Fetch current interception props for games starting within days_ahead. Returns (rows, credits left)."""
+def capture(api_key, schedule, roster, now=None, days_ahead=4, get=None, within=None, skip_events=()):
+    """Fetch current interception props for games starting within days_ahead. Returns (rows, credits left).
+
+    within (a timedelta) overrides days_ahead, e.g. the closing snapshot only fetches games starting within
+    the next hour. skip_events: event ids not to fetch again. Listing events is free; each game fetched
+    costs one credit.
+    """
     get = get or _get
     now = now or datetime.now(timezone.utc)
+    horizon = within if within is not None else timedelta(days=days_ahead)
     captured_at = now.strftime("%Y-%m-%dT%H:%M:%SZ")
     events = get(f"{API}/events", params={"apiKey": api_key}, timeout=30)
     events.raise_for_status()
     rows, remaining = [], events.headers.get("x-requests-remaining")
     for event in events.json():
         start = pd.Timestamp(event["commence_time"])
-        if not (now < start <= now + timedelta(days=days_ahead)):
+        if not (now < start <= now + horizon) or event["id"] in set(skip_events):
             continue
         response = get(f"{API}/events/{event['id']}/odds", timeout=30, params={
             "apiKey": api_key, "regions": "us", "markets": MARKET, "oddsFormat": "decimal", "dateFormat": "iso",
@@ -135,6 +142,16 @@ def _get(url, params, timeout):
             return _Response(reply.status, reply.read().decode(), dict(reply.headers))
     except urllib.error.HTTPError as error:
         return _Response(error.code, error.read().decode(), dict(error.headers))
+
+
+def closing_captured(odds, window=CLOSING_WINDOW):
+    """Event ids that already have a snapshot taken within window before their kickoff."""
+    if odds.empty:
+        return set()
+    captured = pd.to_datetime(odds.captured_at_utc, utc=True, errors="coerce")
+    start = pd.to_datetime(odds.commence_time, utc=True, errors="coerce")
+    near = captured.lt(start) & captured.ge(start - window)
+    return set(odds.loc[near, "event_id"].dropna())
 
 
 def load_odds(path=ODDS_FILE):

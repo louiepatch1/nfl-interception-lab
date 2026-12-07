@@ -5,7 +5,7 @@ import pandas as pd
 
 import copy
 
-from odds import capture, market_view, name_key, parse_event, repair_game_ids
+from odds import CLOSING_WINDOW, capture, closing_captured, market_view, name_key, parse_event, repair_game_ids
 from starters import incumbent_outcomes, injury_category, start_rates, validate_start_rates
 
 
@@ -97,6 +97,35 @@ class OddsTests(unittest.TestCase):
         self.assertEqual(len(rows), 1)
         self.assertEqual(remaining, "480")
         self.assertEqual(sum("/odds" in c for c in calls), 1)
+
+    def test_closing_capture_only_fetches_games_within_the_hour_once(self):
+        calls = []
+
+        class Reply:
+            def __init__(self, body):
+                self.body, self.status_code, self.headers = body, 200, {}
+
+            def json(self):
+                return self.body
+
+            def raise_for_status(self):
+                pass
+
+        soon = dict(EVENT, id="soon", commence_time="2026-12-13T18:00:00Z")
+        done = dict(EVENT, id="done", commence_time="2026-12-13T18:00:00Z")
+        later = dict(EVENT, id="later", commence_time="2026-12-13T21:05:00Z")
+
+        def get(url, params, timeout):
+            calls.append(url)
+            return Reply([soon, done, later]) if url.endswith("/events") else Reply(soon)
+
+        capture("key", SCHEDULE, ROSTER, now=datetime(2026, 12, 13, 17, 35, tzinfo=timezone.utc), get=get,
+                within=CLOSING_WINDOW, skip_events={"done"})
+        self.assertEqual([c for c in calls if "/odds" in c], [c for c in calls if "/soon/odds" in c])
+        self.assertEqual(sum("/odds" in c for c in calls), 1)
+        saved = pd.DataFrame([dict(event_id="done", commence_time="2026-12-13T18:00:00Z", captured_at_utc="2026-12-13T17:36:00Z"),
+                              dict(event_id="early", commence_time="2026-12-13T18:00:00Z", captured_at_utc="2026-12-10T19:00:00Z")])
+        self.assertEqual(closing_captured(saved), {"done"})
 
     def test_market_view_uses_latest_pregame_quote_and_removes_margin(self):
         odds = pd.DataFrame([

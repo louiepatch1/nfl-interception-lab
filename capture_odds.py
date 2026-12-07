@@ -2,6 +2,10 @@
 
 Needs the environment variable ODDS_API_KEY (free key from https://the-odds-api.com).
 Each game with props costs one credit of the free plan's 500 per month.
+
+    python capture_odds.py            # every game in the next four days
+    python capture_odds.py --closing  # closing prices: only games starting within the next hour,
+                                      # each fetched once (used for closing line value)
 """
 
 import os
@@ -11,7 +15,7 @@ from datetime import datetime, timezone
 import pandas as pd
 
 from data import load_depth_chart, load_player_stats, read_schedule
-from odds import ODDS_FILE, capture, load_odds, repair_game_ids
+from odds import CLOSING_WINDOW, ODDS_FILE, capture, closing_captured, load_odds, repair_game_ids
 
 
 def roster(season):
@@ -37,8 +41,13 @@ def main():
     now = datetime.now(timezone.utc)
     season = now.year if now.month >= 3 else now.year - 1
     schedule = read_schedule()
-    rows, remaining = capture(key, schedule, roster(season), now=now)
-    print(f"Captured {len(rows)} quotes; {remaining} API credits left this month.")
+    closing = "--closing" in sys.argv[1:]
+    if closing:
+        rows, remaining = capture(key, schedule, roster(season), now=now, within=CLOSING_WINDOW,
+                                  skip_events=closing_captured(load_odds()))
+    else:
+        rows, remaining = capture(key, schedule, roster(season), now=now)
+    print(f"Captured {len(rows)} {'closing ' if closing else ''}quotes; {remaining} API credits left this month.")
     if rows.empty:
         return 0
     unmatched = rows.loc[rows.player_id.isna() | rows.game_id.isna(), "player_name"].unique()

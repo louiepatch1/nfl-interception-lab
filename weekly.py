@@ -7,7 +7,8 @@ from data import fixture_status
 from starters import injury_category, start_rates, validate_start_rates
 from matchup import evaluate_matchups, market_comparison
 from odds import kickoff_times, market_view
-from paper import (VALUE_THRESHOLD, forecast_scores, latest_forecasts, load_ledger, paper_bets, paper_summary,
+from paper import (VALUE_THRESHOLD, blend_weight, first_forecasts, forecast_scores, latest_forecasts, load_ledger,
+                   movement_summary, paper_bets, paper_summary, price_movement,
                    settle, value_check)
 from model import CONFIG, MIN_HISTORY, calibration, fair_decimal_odds, log_loss, predict, replay, scorecard
 
@@ -206,6 +207,55 @@ def render_weekly(schedule, fetched, starts, now, predictions=None, injuries=Non
             )
 
 
+def render_leg_scorecard(ledger, kickoffs, settled, market, odds):
+    """Does the model add anything to the market? Blend weight and closing line value, leg by leg."""
+    st.subheader("Leg scorecard: does the model add anything to the bookmakers?")
+    st.caption(
+        "Accas multiply whatever edge each leg has, so these checks come first. Both use frozen forecasts and saved "
+        "prices only. Until a few hundred QB-games are in, expect wide ranges that include zero."
+    )
+    blend = blend_weight(settled, market)
+    if blend:
+        cols = st.columns(3)
+        cols[0].metric("Best weight on the model", f"{blend['Best model weight']:.0%}",
+                       help="Forecast = weight × model + (1 − weight) × market (no margin). 0% means trust the market only.")
+        cols[1].metric("95% range", f"{blend['95% low']:.0%} to {blend['95% high']:.0%}")
+        cols[2].metric("Settled priced QB-games", blend["QB-games"])
+        st.caption(
+            f"Log loss: market only {blend['Log loss market only']:.4f}, model only {blend['Log loss model only']:.4f}, "
+            f"best blend {blend['Log loss at best weight']:.4f} (lower is better; {blend['Weeks']} weeks). If the range "
+            "reaches 0%, there is no evidence yet that the model improves on the market."
+        )
+    else:
+        st.info("Blend weight appears once QB-games with saved prices have results.")
+    moves = price_movement(first_forecasts(ledger, kickoffs), odds, kickoffs) if odds is not None else pd.DataFrame()
+    summary = movement_summary(moves)
+    if not summary:
+        st.info(
+            "Closing line value appears once a game has both a price saved when the forecast was frozen and a closing "
+            "price saved in the hour before kickoff (captured automatically from this week)."
+        )
+        return
+    cols = st.columns(3)
+    cols[0].metric("Average move towards model", f"{summary['Average move towards model']:+.1%}",
+                   help="How far the market's no-margin probability moved, between the forecast and kickoff, in the direction the model disagreed.")
+    cols[1].metric("Moved towards / away", f"{summary['Share moved towards model']:.0%} / {summary['Share moved away']:.0%}")
+    clv = summary["Average closing line value"]
+    cols[2].metric("Closing line value of flags", "n/a" if pd.isna(clv) else f"{clv:+.1%}",
+                   help="Opening best price × closing no-margin probability − 1, for value flags. Positive means the flag beat the closing price.")
+    flag_text = "" if pd.isna(clv) else (
+        f" Flags ({summary['Flags']}): closing line value {summary['CLV 95% low']:+.1%} to {summary['CLV 95% high']:+.1%}.")
+    st.caption(
+        f"{summary['QB-games']} QB-games. 95% range for the move: {summary['Move 95% low']:+.1%} to "
+        f"{summary['Move 95% high']:+.1%} (resampling whole weeks).{flag_text} Prices that keep moving towards the model "
+        "are the earliest sign of a real edge, well before profit and loss means anything."
+    )
+    with st.expander("Every QB-game"):
+        st.dataframe(moves.drop(columns=["season", "game_id", "player_id"]), hide_index=True, column_config={
+            c: st.column_config.NumberColumn(format="percent") for c in
+            ["Model P", "Opening market P", "Closing market P", "Move towards model", "Closing line value"]})
+
+
 def render_prospective_record(schedule, odds, appearances):
     """Frozen forecasts scored after the games, and the paper record of value flags."""
     st.subheader("Prospective record: frozen forecasts")
@@ -231,6 +281,7 @@ def render_prospective_record(schedule, odds, appearances):
         st.dataframe(scores, hide_index=True, column_config={
             "Log loss": st.column_config.NumberColumn(format="%.4f"), "Brier": st.column_config.NumberColumn(format="%.4f")})
         st.caption("Lower is better. Fewer than a few hundred QB-games is mostly noise.")
+    render_leg_scorecard(ledger, kickoffs, settled, market, odds)
     st.subheader("Paper record of value flags (£1 per flag, no real bets)")
     bets = paper_bets(settled, market)
     if bets.empty:
