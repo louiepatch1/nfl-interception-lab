@@ -4,6 +4,7 @@ from unittest.mock import patch
 import numpy as np
 import pandas as pd
 
+import paper
 import weekly
 from model import fair_decimal_odds, predict, replay, scorecard, team_game_context
 
@@ -134,9 +135,9 @@ if __name__ == "__main__":
 
 class ValueCheckTests(unittest.TestCase):
     def test_value_requires_threshold_and_picks_better_side(self):
-        self.assertEqual(weekly.value_check(0.55, 2.0, 1.8)[0], "Value: over 0.5 at 2.00")
-        label, edge = weekly.value_check(0.52, 2.0, 1.8)
+        self.assertEqual(paper.value_check(0.55, 2.0, 1.8)[0], "Value: over 0.5 at 2.00")
+        label, edge = paper.value_check(0.52, 2.0, 1.8)
         self.assertEqual(label, "No value")
         self.assertAlmostEqual(edge, 0.04)
-        self.assertEqual(weekly.value_check(0.40, 1.9, 1.95)[0], "Value: under 0.5 at 1.95")
-        self.assertEqual(weekly.value_check(0.5, float("nan"), float("nan")), (None, None))
+        self.assertEqual(paper.value_check(0.40, 1.9, 1.95)[0], "Value: under 0.5 at 1.95")
+        self.assertEqual(paper.value_check(0.5, float("nan"), float("nan")), (None, None))

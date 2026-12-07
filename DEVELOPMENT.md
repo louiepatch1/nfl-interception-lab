@@ -128,3 +128,26 @@ Start-rate check, each season scored using only earlier seasons (Brier, lower is
 | 2026 W1–13 | 0.0577 | 0.1040 |
 
 Questionable incumbents started 56% of the time (147 games), Out 0 of 104, Doubtful 0 of 23, not listed 94%. Local verification: 30 offline tests pass; a headless run against live feeds rendered week 14 (no reports yet) and week 13 (Penix and Burrow Questionable at 56%, both started) with no exceptions.
+
+## Sprint on 7 December 2026 (3): prospective record and QB shrinkage
+
+### Should the model trust individual QB interception rates more?
+No change. Three independent checks (reproduce with `python qb_signal_study.py`):
+
+1. A QB's interception rate barely carries over to his next season: correlation 0.12 across 176 QB-season pairs with at least 250 attempts in both.
+2. Once binomial noise is removed, the true spread of QB skill is small: standard deviation 0.28 percentage points around a 2.0% league rate. That implies a shrinkage of about 2,600 attempts, close to the tuned 3,200.
+3. Shrinkage sensitivity (log loss, lower is better):
+
+| QB shrinkage (attempts) | Tuning 2020–24 | Validation 2025 | Inspected 2026 |
+|---:|---:|---:|---:|
+| 400 | 0.69252 | 0.68162 | 0.69800 |
+| 800 | 0.69049 | 0.68133 | 0.69603 |
+| 1,600 | 0.68952 | 0.68182 | 0.69500 |
+| 3,200 (current) | 0.68934 | 0.68263 | 0.69465 |
+| 6,400 | 0.68952 | 0.68338 | 0.69464 |
+| QB ignored | 0.69010 | 0.68458 | 0.69491 |
+
+The tuning period picks 3,200. 2025 slightly prefers 800 and 2026 prefers 3,200 or more. The protocol forbids switching on validation results, and the evidence disagrees anyway. There is no sign of bias by QB type. Among QBs with at least 300 earlier attempts, the lowest-rate fifth (up to 1.73% per attempt) was forecast at 49.9% and threw an interception in 49.3% of starts.
+
+### Prospective record
+The Research tab now scores the last forecast frozen before kickoff for each QB-game. Outcomes come from nflverse. A QB who did not attempt a pass is void. Scores are shown for the model, the no-vig market on the same games, and 50%. A paper record stakes £1 on every value flag at the best saved pre-kickoff price, with totals, return on stake, a week-clustered 95% interval and the largest drawdown. No real bets are placed. The weekly table now leads with the value check and sorts value rows first.
