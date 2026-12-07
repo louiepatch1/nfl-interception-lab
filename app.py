@@ -12,6 +12,8 @@ from research import baseline_calibration, chronological_baseline, paired_baseli
 st.set_page_config(page_title="NFL Interception Lab", layout="wide")
 st.title("NFL Interception Lab")
 st.caption("Descriptive research • Historical NFL statistics • No betting recommendations")
+EXPLAINER_URL = "https://claude.ai/artifact/FvcSjSeN8Fq4EnZysckV8N"
+st.markdown(f"New here? [How this works]({EXPLAINER_URL}), a plain-English guide to the model and the table.")
 load = st.cache_data(ttl=3600, show_spinner=False)(load_player_stats)
 @st.cache_data(ttl=3600, show_spinner=False)
 def load_schedule():
