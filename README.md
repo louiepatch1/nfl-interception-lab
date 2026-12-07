@@ -18,6 +18,8 @@ Open **This week** for every QB in the week's games: starter confidence, probabi
 
 `.github/workflows/odds-capture.yml` runs `capture_odds.py` on Thursday, Sunday and Monday to save QB interception over/under prices from US sportsbooks via [The Odds API](https://the-odds-api.com) into `data/odds/interception_odds.csv`. It needs a repository secret `ODDS_API_KEY` (the free plan's 500 monthly credits cover about 30 games a week). The app reads the file to show market probabilities and to score the model against the market once games finish.
 
+The capture jobs save new forecasts and odds to the `data` branch, not `main`, so that `main` can be protected and only change through reviewed pull requests. The app reads the newest copies from the `data` branch (`datastore.py`) and falls back to the copies in `main` if GitHub cannot be reached.
+
 ## Hosting
 
 The app is hosted on Streamlit Community Cloud from `main` (`app.py`). As a fallback, `.github/workflows/deploy-hf.yml` can be run by hand to copy the app to a Hugging Face Docker Space (`https://huggingface.co/spaces/<hf-username>/nfl-interception-lab`). It needs a GitHub secret `HF_TOKEN` with write permission, and Hugging Face now requires a PRO plan for Docker Spaces. The same `Dockerfile` runs anywhere Docker does:

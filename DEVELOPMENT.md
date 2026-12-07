@@ -14,6 +14,8 @@
 
 ## Decision log
 
+- 7 December 2026. LP chose to save captured forecasts and odds to a separate `data` branch so `main` can be protected for the AI development loop. The capture workflows read and write `data/` on that branch; the app reads it from raw.githubusercontent.com with a 15-minute cache and falls back to the copies in `main`. The files in `main` stop updating from this point.
+
 - 7 December 2026. LP chose to show market decimal odds, best available over/under prices and a value check in the weekly table, overriding the PRD's no-live-signal default. Value = model probability × best price − 1 ≥ 5% on either side, with a warning that the edge is unproven. Paper results of these flags will be evaluated from the forecast ledger.
 
 - 7 December 2026. Chance of starting comes from nflverse injury reports: the share of incumbents (previous game's starter) who started, by final designation (Out, Doubtful, Questionable, not listed but missed practice, not listed), smoothed by one start and one non-start. Rates for the current season use completed seasons only. Candidate order: schedule-listed QB, else incumbent unless Out or Doubtful, else highest-ranked depth-chart QB not ruled out.

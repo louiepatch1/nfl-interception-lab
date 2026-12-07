@@ -31,16 +31,22 @@ jobs:
           python-version: '3.12'
           cache: pip
       - run: python -m pip install -r requirements.txt
-      - run: python capture_odds.py --closing
-      - name: Commit new records
+      - name: Load saved records from the data branch
         run: |
+          git fetch --depth=1 origin data:refs/remotes/origin/data
+          git checkout origin/data -- data
+      - run: python capture_odds.py --closing
+      - name: Save new records to the data branch
+        run: |
+          git worktree add -q /tmp/data-branch origin/data
+          cp -R data/. /tmp/data-branch/data/
+          cd /tmp/data-branch
           if [ -n "$(git status --porcelain data)" ]; then
             git config user.name "github-actions"
             git config user.email "github-actions@users.noreply.github.com"
             git add data
             git commit -m "Capture closing odds $(date -u +%Y-%m-%dT%H:%MZ)"
-            git pull --rebase origin main
-            git push origin HEAD:main
+            git push origin HEAD:data
           else
             echo "Nothing new."
           fi
