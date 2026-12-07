@@ -55,11 +55,20 @@ def render_why(table):
     labels = {i: f"{row.QB} ({row.Team} v {row.Opponent})" for i, row in table.iterrows()}
     choice = st.selectbox("Explain a QB's number", list(labels), format_func=labels.get, key="why_qb")
     with st.expander("Why this number?"):
-        steps = why_this_number(table.loc[choice])
+        steps = why_this_number(table.loc[choice]) if choice in table.index else None
         if steps is None:
             st.info("No estimate for this QB: there is no named starter or not enough earlier history to build one.")
         else:
             st.markdown("\n\n".join(steps))
+
+
+NO_REPORT_LABEL = "No report yet (typical rate used)"
+START_CHANCE_HELP = "Before injury reports come out, this is the typical rate for a starter who isn't on the report."
+
+
+def injury_report_label(status):
+    """Label shown in the Injury report column; says when the typical rate stands in for a missing report."""
+    return NO_REPORT_LABEL if status == "No report yet" else status
 
 
 @st.cache_data(show_spinner="Replaying the model week by week…", ttl=3600)
@@ -226,8 +235,11 @@ def render_weekly(schedule, fetched, starts, now, predictions=None, injuries=Non
                          "Market P(1+ INT)", "Injury report", "Chance of starting", "Books",
                          "Expected attempts", "Expected margin", "Game total", "QB INT per 100 attempts",
                          "Defence factor", "QB starts", "Starter evidence", "Status", "Actual starter", "Actual INTs"] if c in table]
+    if "Injury report" in table:
+        table = table.assign(**{"Injury report": table["Injury report"].map(injury_report_label)})
     st.dataframe(table[shown], hide_index=True, width="stretch", column_config={
-        "P(1+ INT)": PERCENT, "Chance of starting": PERCENT,
+        "P(1+ INT)": PERCENT,
+        "Chance of starting": st.column_config.NumberColumn(format="percent", help=START_CHANCE_HELP),
         "Market P(1+ INT)": st.column_config.NumberColumn(format="percent", help="Median across US sportsbooks of the over-0.5 price with the bookmaker margin removed, from the latest saved quote before kickoff."),
         "Fair odds (decimal)": st.column_config.NumberColumn(format="%.2f", help="The model's fair price for over 0.5: 1 ÷ P(1+ INT)."),
         "Market fair odds": st.column_config.NumberColumn(format="%.2f", help="The bookmakers' price with their margin removed: 1 ÷ Market P(1+ INT)."),
