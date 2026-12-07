@@ -14,6 +14,8 @@
 
 ## Decision log
 
+- 7 December 2026. First autopilot test (issue 13, PR 14): Codex reviews only when a PR is opened or on an `@codex review` comment, not on later pushes, and auto-merge cannot be switched on once a PR has nothing pending. Added `.github/workflows/codex-review-gate.yml`, a `codex-review` commit status that passes only when Codex's review summary covers the PR's latest commit with no open findings. With it required on `main`, auto-merge can be switched on when a PR opens and still waits for Codex.
+
 - 7 December 2026. LP chose to save captured forecasts and odds to a separate `data` branch so `main` can be protected for the AI development loop. The capture workflows read and write `data/` on that branch; the app reads it from raw.githubusercontent.com with a 15-minute cache and falls back to the copies in `main`. The files in `main` stop updating from this point.
 
 - 7 December 2026. LP chose to show market decimal odds, best available over/under prices and a value check in the weekly table, overriding the PRD's no-live-signal default. Value = model probability × best price − 1 ≥ 5% on either side, with a warning that the edge is unproven. Paper results of these flags will be evaluated from the forecast ledger.
