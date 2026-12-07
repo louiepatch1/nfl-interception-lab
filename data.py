@@ -167,3 +167,24 @@ def fixture_status(schedule, now):
         status.loc[kickoff.le(now)] = "Final score pending"
     status.loc[schedule[["home_score", "away_score"]].notna().all(axis=1)] = "Completed"
     return status
+
+
+def load_injuries(season):
+    """Weekly official injury reports for quarterbacks (nflverse, from the NFL)."""
+    frame = pd.read_parquet(BASE + f"injuries/injuries_{season}.parquet")
+    require_columns(frame, ["season", "week", "team", "gsis_id", "position", "report_status"])
+    frame = frame.loc[frame.position.eq("QB")]
+    fields = ["season", "week", "team", "gsis_id", "full_name", "report_status", "practice_status"]
+    return frame[[f for f in fields if f in frame]].drop_duplicates(["season", "week", "team", "gsis_id"], keep="last")
+
+
+def load_depth_chart(season):
+    """Latest quarterback depth chart per team. Only the dated (2025+) feed format is supported."""
+    frame = pd.read_parquet(BASE + f"depth_charts/depth_charts_{season}.parquet")
+    if not {"dt", "team", "gsis_id", "pos_abb", "pos_rank"}.issubset(frame):
+        return pd.DataFrame(columns=["team", "gsis_id", "player_name", "pos_rank", "dt"])
+    qbs = frame.loc[frame.pos_abb.eq("QB")].copy()
+    qbs["dt"] = pd.to_datetime(qbs.dt, utc=True)
+    latest = qbs.groupby("team").dt.transform("max")
+    qbs = qbs.loc[qbs.dt.eq(latest)].sort_values(["team", "pos_rank"])
+    return qbs[["team", "gsis_id", "player_name", "pos_rank", "dt"]].drop_duplicates(["team", "gsis_id"])

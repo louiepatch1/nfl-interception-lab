@@ -14,6 +14,10 @@
 
 ## Decision log
 
+- 7 December 2026. Chance of starting comes from nflverse injury reports: the share of incumbents (previous game's starter) who started, by final designation (Out, Doubtful, Questionable, not listed but missed practice, not listed), smoothed by one start and one non-start. Rates for the current season use completed seasons only. Candidate order: schedule-listed QB, else incumbent unless Out or Doubtful, else highest-ranked depth-chart QB not ruled out.
+- 7 December 2026. PRD v1.0 (project files) adopted as the product baseline. To respect its out-of-scope rule on live bet signals, the weekly table shows the market's no-vig probability for context but not best available prices.
+- 7 December 2026. Market data: The Odds API `player_pass_interceptions`, US sportsbooks only, captured three times a week by GitHub Actions into data/odds/interception_odds.csv. No free historical prop dataset exists, so the market comparison is built prospectively from the first capture onward.
+
 - 7 December 2026. Evaluation protocol locked in EVALUATION_PROTOCOL.md before tuning: history from 2018, tuning 2020–2024, validation 2025, test from 2026 week 14. Log loss is the primary metric, with week-clustered bootstrap intervals.
 - 7 December 2026. Attempts model replaces the equal-weight QB/defence average as the app's estimate. Settings chosen on tuning only by grid search (tune_model.py): kq 3200, kd 2400, ka 8, decay 0.3 per season, g 0.01. The heavy QB shrinkage means individual QB interception rates carry little stable signal; most of the gain comes from expected volume, game script and defence.
 
@@ -103,3 +107,22 @@ Scores on the nflverse feed retrieved 7 December 2026 (log loss; constant 50% = 
 The validation result favours the model over 50% and both other forecasts. 2026 weeks 1–13 do not, and the gain over 50% is small everywhere: about 1–1.5 percentage points of skill. No market edge is shown. Local verification: 21 offline tests pass; a headless run of the app against the live feeds rendered the 2026 week 14 table (30 QB rows) and the Research scorecard with no exceptions.
 
 Next: starter uncertainty from an injury or depth-chart source, a historical odds dataset, and weekly tracking of the untouched test period.
+
+## Sprint on 7 December 2026 (2): starter chances and odds capture
+
+| Requirement | Delivered | Remaining gap |
+|---|---|---|
+| Starting QB uncertainty | Injury report, chance of starting and depth-chart fallback in the weekly table; start-rate table and season-by-season check in Research | Reports arrive Wednesday to Friday; benchings and late scratches are only in the base rate |
+| Prospective research ledger (PRD FR08) | freeze_forecasts.py appends every upcoming QB forecast with model version, code commit, starter evidence and inputs to data/ledger/forecasts.csv before kickoff, three times a week | Outcome scoring and hypothetical return reporting once enough weeks accrue |
+| Market odds for comparison | Scheduled capture of over/under 0.5 interception prices, mapped to nflverse game and player IDs; weekly table shows median no-vig market probability and best over price; Research scores model vs market on finished games | US books only; history starts from the first capture; needs ODDS_API_KEY secret |
+
+Start-rate check, each season scored using only earlier seasons (Brier, lower is better):
+
+| Season | By injury category | One overall rate |
+|---|---:|---:|
+| 2023 | 0.0728 | 0.1053 |
+| 2024 | 0.0613 | 0.0885 |
+| 2025 | 0.0592 | 0.0939 |
+| 2026 W1–13 | 0.0577 | 0.1040 |
+
+Questionable incumbents started 56% of the time (147 games), Out 0 of 104, Doubtful 0 of 23, not listed 94%. Local verification: 30 offline tests pass; a headless run against live feeds rendered week 14 (no reports yet) and week 13 (Penix and Burrow Questionable at 56%, both started) with no exceptions.

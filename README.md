@@ -14,6 +14,10 @@ The dashboard and audit use [nflverse](https://github.com/nflverse/nflverse-data
 
 Open **This week** for every QB in the week's games: starter confidence, probability of 1+ interception, fair decimal odds, expected pass attempts, the betting spread and total, and actual results once games finish. The model and how it is tested are described in [EVALUATION_PROTOCOL.md](EVALUATION_PROTOCOL.md). Open **Research** for the historical replay, calibration and retrospective odds upload. The odds template is for paired over/under 0.5 interception decimal prices and uses the game and QB IDs available from the Research tab.
 
+## Odds capture
+
+`.github/workflows/odds-capture.yml` runs `capture_odds.py` on Thursday, Sunday and Monday to save QB interception over/under prices from US sportsbooks via [The Odds API](https://the-odds-api.com) into `data/odds/interception_odds.csv`. It needs a repository secret `ODDS_API_KEY` (the free plan's 500 monthly credits cover about 30 games a week). The app reads the file to show market probabilities and to score the model against the market once games finish.
+
 ## Hosting
 
 The app is hosted on Streamlit Community Cloud from `main` (`app.py`). As a fallback, `.github/workflows/deploy-hf.yml` can be run by hand to copy the app to a Hugging Face Docker Space (`https://huggingface.co/spaces/<hf-username>/nfl-interception-lab`). It needs a GitHub secret `HF_TOKEN` with write permission, and Hugging Face now requires a PRO plan for Docker Spaces. The same `Dockerfile` runs anywhere Docker does:

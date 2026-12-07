@@ -4,7 +4,9 @@ import pandas as pd
 import streamlit as st
 
 from data import fixture_status
+from starters import injury_category, start_rates, validate_start_rates
 from matchup import evaluate_matchups, market_comparison
+from odds import kickoff_times, market_view
 from model import CONFIG, MIN_HISTORY, calibration, fair_decimal_odds, log_loss, predict, replay, scorecard
 
 PERCENT = st.column_config.NumberColumn(format="percent")
@@ -25,27 +27,61 @@ def validated_predictions(starts):
     return scored.rename(columns={"Probability": "Attempts model"})
 
 
-def starter_candidate(game, side, history):
-    """Pick a QB for one side of a fixture and say how sure we are."""
+def starter_candidate(game, side, history, injuries=None, depth=None, rates=None):
+    """Pick a QB for one side of a fixture, with injury status and the chance he starts.
+
+    Order: schedule-listed QB; else last starter unless ruled Out or Doubtful; else the highest-ranked
+    depth-chart QB who is not ruled out. The chance of starting comes from how often incumbents with
+    the same injury designation started in earlier seasons.
+    """
     team = game[f"{side}_team"]
     current = history.loc[history.team.eq(team) & history.season.eq(game.season)]
     last = current.iloc[-1] if not current.empty else None
     listed_id, listed_name = game.get(f"{side}_qb_id"), game.get(f"{side}_qb_name")
     listed = pd.notna(listed_id) and pd.notna(listed_name)
-    if listed and last is not None and last.player_id == listed_id:
-        return listed_id, listed_name, "High", f"Listed in schedule and started last game (W{last.week})"
-    if listed and last is not None:
-        return listed_id, listed_name, "Medium", f"Listed in schedule; {last.player_display_name} started W{last.week}"
+    week_report = pd.DataFrame(columns=["team", "gsis_id", "report_status", "practice_status"])
+    if injuries is not None and not injuries.empty:
+        week_report = injuries.loc[injuries.season.eq(game.season) & injuries.week.eq(game.week)]
+    has_report = not week_report.empty
+    report = week_report.loc[week_report.team.eq(team)]
+
+    def status_of(player_id):
+        if not has_report:
+            return "No report yet"
+        row = report.loc[report.gsis_id.eq(player_id)]
+        if row.empty:
+            return "Not listed"
+        return injury_category(row.report_status.iloc[0], row.practice_status.iloc[0] if "practice_status" in row else None)
+
+    def chance(category):
+        if rates is None:
+            return None
+        if category == "No report yet":
+            return rates.get("Not listed")
+        return rates.get(category)
+
+    incumbent_status = status_of(last.player_id) if last is not None else None
     if listed:
-        return listed_id, listed_name, "Medium", "Listed in schedule; no earlier start this season"
-    if last is not None:
-        gap = game.week - last.week
-        note = f"Last starter (W{last.week}); not yet listed in schedule"
-        return last.player_id, last.player_display_name, "Low" if gap <= 2 else "Very low", note
-    return None, "Unknown", "None", "No start this season and not listed"
+        if last is not None and last.player_id == listed_id:
+            return listed_id, listed_name, incumbent_status, chance(incumbent_status), f"Listed in schedule and started last game (W{last.week})"
+        note = f"Listed in schedule; {last.player_display_name} started W{last.week}" if last is not None else "Listed in schedule; no earlier start this season"
+        return listed_id, listed_name, status_of(listed_id), None, note
+    if last is not None and incumbent_status not in ("Out", "Doubtful"):
+        return last.player_id, last.player_display_name, incumbent_status, chance(incumbent_status), f"Started last game (W{last.week}); not yet listed in schedule"
+    if depth is not None and not depth.empty:
+        options = depth.loc[depth.team.eq(team)].sort_values("pos_rank")
+        if last is not None:
+            options = options.loc[options.gsis_id.ne(last.player_id)]
+        for option in options.itertuples():
+            status = status_of(option.gsis_id)
+            if status not in ("Out", "Doubtful"):
+                backup = 1 - chance(incumbent_status) if last is not None and chance(incumbent_status) is not None else None
+                why = f"{last.player_display_name} is {incumbent_status}; " if last is not None else ""
+                return option.gsis_id, option.player_name, status, backup, why + f"depth chart QB{option.pos_rank}"
+    return None, "Unknown", None, None, "No start this season, not listed and no depth chart"
 
 
-def weekly_table(games, starts):
+def weekly_table(games, starts, injuries=None, depth=None, rates=None, market=None):
     """One row per team in the selected games with the attempts-model estimate."""
     rows = []
     for _, game in games.iterrows():
@@ -54,16 +90,16 @@ def weekly_table(games, starts):
         spread = pd.to_numeric(game.get("spread_line"), errors="coerce")
         total = pd.to_numeric(game.get("total_line"), errors="coerce")
         for side, other, sign in (("away", "home", -1), ("home", "away", 1)):
-            player_id, name, confidence, evidence = starter_candidate(game, side, history)
+            player_id, name, injury, start_chance, evidence = starter_candidate(game, side, history, injuries, depth, rates)
             row = {
                 "Kickoff": f"{game.gameday} {game.gametime if pd.notna(game.get('gametime')) else ''}".strip(),
                 "Game": f"{game.away_team} @ {game.home_team}", "Team": game[f"{side}_team"],
-                "Opponent": game[f"{other}_team"], "QB": name, "Starter confidence": confidence,
+                "Opponent": game[f"{other}_team"], "QB": name, "Injury report": injury, "Chance of starting": start_chance,
                 "Starter evidence": evidence, "player_id": player_id, "opponent_team": game[f"{other}_team"],
                 "team_margin": sign * spread if pd.notna(spread) else None,
                 "total_line": total if pd.notna(total) else None,
                 "QB starts": int(history.player_id.eq(player_id).sum()) if player_id is not None else 0,
-                "Status": game.get("Status", ""),
+                "Status": game.get("Status", ""), "game_id": game.get("game_id"),
             }
             actual = starts.loc[starts.season.eq(game.season) & starts.week.eq(game.week) & starts.team.eq(game[f"{side}_team"])]
             if len(actual) == 1:
@@ -82,10 +118,12 @@ def weekly_table(games, starts):
     table = pd.DataFrame(rows)
     if "P(1+ INT)" in table:
         table["Fair odds (decimal)"] = fair_decimal_odds(table["P(1+ INT)"])
+    if market is not None and not market.empty and not table.empty:
+        table = table.merge(market, on=["game_id", "player_id"], how="left")
     return table.rename(columns={"team_margin": "Expected margin", "total_line": "Game total"})
 
 
-def render_weekly(schedule, fetched, starts, now, predictions=None):
+def render_weekly(schedule, fetched, starts, now, predictions=None, injuries=None, depth=None, rates=None, odds=None):
     st.subheader("This week's quarterbacks")
     if schedule is None:
         st.info("Schedule unavailable.")
@@ -107,18 +145,28 @@ def render_weekly(schedule, fetched, starts, now, predictions=None):
         st.dataframe(selected[["gameday", "gametime", "away_team", "home_team", "Status"]], hide_index=True)
         st.info("Quarterback history is unavailable, so no estimates can be shown.")
         return
-    table = weekly_table(selected, starts)
-    shown = [c for c in ["Kickoff", "Game", "Team", "QB", "Starter confidence", "P(1+ INT)", "Fair odds (decimal)",
+    market = None
+    if odds is not None and not odds.empty:
+        market = market_view(odds, kickoff_times(schedule))
+    table = weekly_table(selected, starts, injuries, depth, rates, market)
+    shown = [c for c in ["Kickoff", "Game", "Team", "QB", "Injury report", "Chance of starting", "P(1+ INT)",
+                         "Fair odds (decimal)", "Market P(1+ INT)", "Books",
                          "Expected attempts", "Expected margin", "Game total", "QB INT per 100 attempts",
                          "Defence factor", "QB starts", "Starter evidence", "Status", "Actual starter", "Actual INTs"] if c in table]
     st.dataframe(table[shown], hide_index=True, width="stretch", column_config={
-        "P(1+ INT)": PERCENT,
+        "P(1+ INT)": PERCENT, "Chance of starting": PERCENT,
+        "Market P(1+ INT)": st.column_config.NumberColumn(format="percent", help="Median across US sportsbooks of the over-0.5 price with the bookmaker margin removed, from the latest saved quote before kickoff."),
         "Fair odds (decimal)": st.column_config.NumberColumn(format="%.2f"),
         "Expected attempts": st.column_config.NumberColumn(format="%.1f"),
         "Expected margin": st.column_config.NumberColumn(format="%+.1f", help="Points the team is expected to win by (negative = underdog), from the schedule's betting line."),
         "QB INT per 100 attempts": st.column_config.NumberColumn(format="%.2f", help="QB's rate, heavily pulled toward the league rate."),
         "Defence factor": st.column_config.NumberColumn(format="%.2f", help="Above 1 means this defence intercepts more often than average."),
     })
+    st.caption(
+        "Chance of starting: how often a team's previous starter with the same injury designation started, 2018 onward. "
+        "Injury reports come out Wednesday to Friday, so early in the week the column assumes no designation. "
+        "Market columns appear once odds have been captured for this week (US sportsbooks only)."
+    )
     st.caption(
         "P(1+ INT) assumes the named QB starts. Fair odds = 1 ÷ probability, with no bookmaker margin. "
         "A bookmaker price above the fair odds only means the model rates it higher than the book; "
@@ -136,7 +184,7 @@ def render_weekly(schedule, fetched, starts, now, predictions=None):
             )
 
 
-def render_model_research(starts, schedule, predictions=None):
+def render_model_research(starts, schedule, predictions=None, odds=None, start_outcomes=None):
     st.subheader("Attempts model: how well it has forecast")
     if predictions is None:
         predictions = validated_predictions(starts) if not starts.empty else pd.DataFrame()
@@ -176,6 +224,42 @@ def render_model_research(starts, schedule, predictions=None):
     by_season.insert(0, "Starts", scored.groupby("season").size())
     st.subheader("Log loss by season")
     st.dataframe(by_season.reset_index(), hide_index=True)
+
+    if start_outcomes is not None and not start_outcomes.empty:
+        st.subheader("Chance of starting from injury reports")
+        st.caption("Incumbent = the team's starter in its previous game. Rates use every completed season; the check below scores each season using only earlier seasons.")
+        st.dataframe(start_rates(start_outcomes), hide_index=True, column_config={"Chance of starting": PERCENT})
+        checks = [validate_start_rates(start_outcomes, season).assign(Season=season)
+                  for season in sorted(start_outcomes.season.unique())[2:]]
+        checks = [c for c in checks if not c.empty]
+        if checks:
+            st.dataframe(pd.concat(checks).pivot(index="Season", columns="Forecast", values="Brier").reset_index(),
+                         hide_index=True, column_config={"By injury category": st.column_config.NumberColumn(format="%.4f"),
+                                                         "One overall rate": st.column_config.NumberColumn(format="%.4f")})
+            st.caption("Brier score for predicting whether the incumbent starts; lower is better.")
+
+    st.subheader("Model versus saved bookmaker odds")
+    saved = pd.DataFrame() if odds is None else odds.loc[pd.to_numeric(odds.point, errors="coerce").eq(0.5)].dropna(subset=["game_id", "player_id"])
+    if saved.empty or schedule is None:
+        st.info("No saved interception odds yet. Once the weekly odds capture runs, finished games are scored here automatically.")
+    else:
+        try:
+            compared = market_comparison(saved, scored.rename(columns={"Attempts model": "Model"}), schedule)
+        except (ValueError, KeyError) as error:
+            compared = pd.DataFrame()
+            st.warning(f"Could not compare saved odds: {error}")
+        if compared.empty:
+            st.info(f"{saved.game_id.nunique()} games have saved odds, but none has finished yet.")
+        else:
+            per_start = compared.groupby(["game_id", "player_id"]).agg(
+                one_plus=("one_plus", "first"), Market=("Market", "median"), Model=("Model", "first"), League=("League", "first"))
+            st.dataframe(pd.DataFrame({
+                "Forecast": ["Market (no-vig median)", "Attempts model", "League rate", "Constant 50%"],
+                "Finished starts": len(per_start),
+                "Log loss": [log_loss(per_start.one_plus, per_start[c]).mean() for c in ["Market", "Model", "League"]]
+                            + [log_loss(per_start.one_plus, [0.5] * len(per_start)).mean()],
+            }), hide_index=True, column_config={"Log loss": st.column_config.NumberColumn(format="%.5f")})
+            st.caption("Scored on the same finished starts. With fewer than a few hundred starts, differences are mostly noise. Prices are from US sportsbooks.")
 
     st.subheader("Retrospective market comparison")
     st.caption("Upload paired decimal prices for over and under 0.5 interceptions from the same sportsbook and quote time. Prices are matched to historical starts and scored on identical outcomes after proportional margin removal. 'Model' is the attempts model.")
