@@ -14,6 +14,7 @@
 
 ## Decision log
 
+- 7 December 2026. Issue #19: on the This week tab, rows with no saved odds now say "Odds due Thursday" in Value check, and empty market cells show a dash (–) instead of "None". Streamlit 1.68 always writes "None" in an empty number cell (pandas Styler `na_rep` is ignored for empty cells, checked in a headless render), so the market number columns are shown as right-aligned text formatted the same way as before. This is display only: `weekly.market_display` runs after the value-first sort, and `paper.value_check` and `odds.market_view` are unchanged. One side effect: clicking those column headers now sorts them as text.
 - 7 December 2026. Issue #16: the This week tab now opens with a caption saying when the saved odds were last captured, using the newest `quoted_at_utc` in the saved odds (shown in UTC), or "No odds captured yet" when there are none. The helper lives in `weekly.py` so `odds.py` (high risk) is unchanged. Tested in `tests/test_odds_captured.py`.
 - 7 December 2026. First autopilot test (issue 13, PR 14): Codex reviews only when a PR is opened or on an `@codex review` comment, not on later pushes, and auto-merge cannot be switched on once a PR has nothing pending. Added `.github/workflows/codex-review-gate.yml`, a `codex-review` commit status that passes only when Codex's review summary covers the PR's latest commit with no open findings. With it required on `main`, auto-merge can be switched on when a PR opens and still waits for Codex.
 - 7 December 2026. Issue #13: the README now has a "How autopilot works" section explaining in nine plain sentences how a `ready` issue is built by Claude, reviewed by Codex, tested and merged, and how to pause it. `tests/test_readme.py` checks the section exists and has 5 to 10 sentences.
@@ -36,6 +37,7 @@
 
 ## Test results
 
+- 7 December 2026 (issue #19). Local Python 3.13, Streamlit 1.68.0: `python -m unittest discover -s tests -v` ran 57 tests, all OK. A headless Streamlit render of a mixed table showed "Odds due Thursday" and dashes, with no "None" in market columns.
 - 7 December 2026 (issue #16). Local Python 3.13: `python -m unittest discover -s tests -v` ran 53 tests, all OK.
 - 7 December 2026 (issue #13). Local Python 3.13: `python -m unittest discover -s tests -v` ran 50 tests, all OK.
 - Initial GitHub Actions run [45304410819](https://github.com/louiepatch1/nfl-interception-lab/actions/runs/45304410819) installed dependencies and passed compilation and dependency checks. Unittest failed because Streamlit resolved the app path against the tests directory.
