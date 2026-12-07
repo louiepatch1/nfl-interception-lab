@@ -3,7 +3,9 @@ from datetime import datetime, timezone
 
 import pandas as pd
 
-from odds import capture, market_view, name_key, parse_event
+import copy
+
+from odds import capture, market_view, name_key, parse_event, repair_game_ids
 from starters import incumbent_outcomes, injury_category, start_rates, validate_start_rates
 
 
@@ -45,6 +47,21 @@ ROSTER = pd.DataFrame([dict(player_id="00-1", player_name="Baker Mayfield", team
 
 
 class OddsTests(unittest.TestCase):
+    def test_evening_kickoff_after_midnight_utc_still_matches(self):
+        schedule = pd.DataFrame([dict(game_id="2026_13_DAL_SEA", gameday="2026-12-07", home_team="SEA", away_team="DAL")])
+        event = dict(copy.deepcopy(EVENT), home_team="Seattle Seahawks", away_team="Dallas Cowboys", commence_time="2026-12-08T01:15:00Z")
+        roster = pd.DataFrame([dict(player_id="00-2", player_name="Dak Prescott", team="DAL")])
+        event["bookmakers"][0]["markets"][0]["outcomes"] = [
+            {"name": "Over", "description": "Dak Prescott", "price": 1.69, "point": 0.5},
+            {"name": "Under", "description": "Dak Prescott", "price": 2.13, "point": 0.5}]
+        rows = parse_event(event, schedule, roster, "2026-12-07T19:45:55Z")
+        self.assertEqual(rows[0]["game_id"], "2026_13_DAL_SEA")
+
+    def test_repair_fills_missing_game_ids(self):
+        schedule = pd.DataFrame([dict(game_id="2026_13_DAL_SEA", gameday="2026-12-07", home_team="SEA", away_team="DAL")])
+        odds = pd.DataFrame([dict(game_id=None, team="DAL", commence_time="2026-12-08T01:15:00Z")])
+        self.assertEqual(repair_game_ids(odds, schedule).game_id.iloc[0], "2026_13_DAL_SEA")
+
     def test_name_key_ignores_suffixes_and_accents(self):
         self.assertEqual(name_key("Michael Penix Jr."), "michael penix")
         self.assertEqual(name_key("Gardner Minshew II"), name_key("Gardner Minshew"))

@@ -36,14 +36,27 @@ def name_key(name):
     return " ".join(w for w in text.split() if w not in {"jr", "sr", "ii", "iii", "iv", "v"})
 
 
+def _eastern_date(commence):
+    return pd.Timestamp(commence).tz_convert("America/New_York").strftime("%Y-%m-%d")
+
+
 def match_game(schedule, home, away, commence):
-    """nflverse game_id for an Odds API event, by teams and kickoff date within a day."""
-    games = schedule.loc[schedule.home_team.eq(home) & schedule.away_team.eq(away)].copy()
-    if games.empty:
-        return None
-    dates = pd.to_datetime(games.gameday, errors="coerce").dt.tz_localize("UTC")
-    close = (dates - commence).dt.total_seconds().abs().le(86400)
-    return games.loc[close, "game_id"].iloc[0] if close.any() else None
+    """nflverse game_id for an Odds API event, by teams and US Eastern kickoff date."""
+    games = schedule.loc[schedule.home_team.eq(home) & schedule.away_team.eq(away)
+                         & schedule.gameday.astype(str).eq(_eastern_date(commence))]
+    return games.game_id.iloc[0] if len(games) == 1 else None
+
+
+def repair_game_ids(odds, schedule):
+    """Fill missing game_id from the quote's team and US Eastern kickoff date."""
+    odds = odds.copy()
+    missing = odds.game_id.isna() & odds.team.notna()
+    for index in odds.index[missing]:
+        date, team = _eastern_date(odds.at[index, "commence_time"]), odds.at[index, "team"]
+        games = schedule.loc[schedule.gameday.astype(str).eq(date) & (schedule.home_team.eq(team) | schedule.away_team.eq(team))]
+        if len(games) == 1:
+            odds.at[index, "game_id"] = games.game_id.iloc[0]
+    return odds
 
 
 def parse_event(event, schedule, roster, captured_at):

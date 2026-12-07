@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 import pandas as pd
 
 from data import load_depth_chart, load_player_stats, read_schedule
-from odds import ODDS_FILE, capture, load_odds
+from odds import ODDS_FILE, capture, load_odds, repair_game_ids
 
 
 def roster(season):
@@ -45,7 +45,7 @@ def main():
     if len(unmatched):
         print("Could not match: " + ", ".join(map(str, unmatched)))
     ODDS_FILE.parent.mkdir(parents=True, exist_ok=True)
-    combined = pd.concat([load_odds(), rows], ignore_index=True).drop_duplicates(
+    combined = pd.concat([repair_game_ids(load_odds(), schedule), rows], ignore_index=True).drop_duplicates(
         ["event_id", "sportsbook", "player_name", "point", "quoted_at_utc"], keep="last")
     combined.to_csv(ODDS_FILE, index=False)
     return 0
