@@ -132,8 +132,19 @@ def weekly_table(games, starts, injuries=None, depth=None, rates=None, market=No
     return table.rename(columns={"team_margin": "Expected margin", "total_line": "Game total"})
 
 
+def odds_captured_line(odds):
+    """One line saying when the saved odds were last quoted, from the newest quoted_at_utc."""
+    if odds is None or odds.empty or "quoted_at_utc" not in odds:
+        return "No odds captured yet"
+    newest = pd.to_datetime(odds.quoted_at_utc, utc=True, errors="coerce").max()
+    if pd.isna(newest):
+        return "No odds captured yet"
+    return f"Odds last captured: {newest:%Y-%m-%d %H:%M} UTC"
+
+
 def render_weekly(schedule, fetched, starts, now, predictions=None, injuries=None, depth=None, rates=None, odds=None):
     st.subheader("This week's quarterbacks")
+    st.caption(odds_captured_line(odds))
     if schedule is None:
         st.info("Schedule unavailable.")
         return
