@@ -15,6 +15,7 @@
 ## Decision log
 
 - 7 December 2026. First autopilot test (issue 13, PR 14): Codex reviews only when a PR is opened or on an `@codex review` comment, not on later pushes, and auto-merge cannot be switched on once a PR has nothing pending. Added `.github/workflows/codex-review-gate.yml`, a `codex-review` commit status that passes only when Codex's review summary covers the PR's latest commit with no open findings. With it required on `main`, auto-merge can be switched on when a PR opens and still waits for Codex.
+- 7 December 2026. Issue #13: the README now has a "How autopilot works" section explaining in nine plain sentences how a `ready` issue is built by Claude, reviewed by Codex, tested and merged, and how to pause it. `tests/test_readme.py` checks the section exists and has 5 to 10 sentences.
 
 - 7 December 2026. LP chose to save captured forecasts and odds to a separate `data` branch so `main` can be protected for the AI development loop. The capture workflows read and write `data/` on that branch; the app reads it from raw.githubusercontent.com with a 15-minute cache and falls back to the copies in `main`. The files in `main` stop updating from this point.
 
@@ -34,6 +35,7 @@
 
 ## Test results
 
+- 7 December 2026 (issue #13). Local Python 3.13: `python -m unittest discover -s tests -v` ran 50 tests, all OK.
 - Initial GitHub Actions run [45304410819](https://github.com/louiepatch1/nfl-interception-lab/actions/runs/45304410819) installed dependencies and passed compilation and dependency checks. Unittest failed because Streamlit resolved the app path against the tests directory.
 - Local Python 3.12, Streamlit 1.67.0, pandas 2.3.3 and PyArrow 26.0.1. Compilation, dependency check and nine offline tests pass.
 - A local run loaded the upstream schedule and player feeds and rendered all five tabs. The hosted deployment remains unverified because of the access-or-not-found response.
