@@ -91,6 +91,31 @@ def starter_candidate(game, side, history, injuries=None, depth=None, rates=None
     return None, "Unknown", None, None, "No start this season, not listed and no depth chart"
 
 
+def uk_kickoff(gameday, gametime):
+    """Kickoff in UK time, e.g. "Sun 14 Dec 18:00". The schedule gives US Eastern date and time.
+
+    Display only: the before-kickoff cut-offs use kickoff_times() in odds.py, which is unchanged.
+    """
+    day = pd.to_datetime(gameday, errors="coerce") if isinstance(gameday, str) else pd.NaT
+    if pd.isna(day):
+        return ""
+    if not isinstance(gametime, str) or not gametime.strip():
+        return f"{day:%a} {day.day} {day:%b}"
+    eastern = pd.to_datetime(f"{day:%Y-%m-%d} {gametime.strip()}", errors="coerce")
+    if pd.notna(eastern):
+        eastern = eastern.tz_localize("America/New_York", ambiguous="NaT", nonexistent="NaT")
+    if pd.isna(eastern):
+        return f"{day:%a} {day.day} {day:%b}"
+    uk = eastern.tz_convert("Europe/London")
+    return f"{uk:%a} {uk.day} {uk:%b %H:%M}"
+
+
+def uk_kickoffs(games):
+    """UK kickoff label for every row of a schedule frame; blank when the date columns are missing."""
+    return pd.Series([uk_kickoff(game.get("gameday"), game.get("gametime")) for _, game in games.iterrows()],
+                     index=games.index, dtype=object)
+
+
 def weekly_table(games, starts, injuries=None, depth=None, rates=None, market=None):
     """One row per team in the selected games with the attempts-model estimate."""
     rows = []
@@ -102,7 +127,7 @@ def weekly_table(games, starts, injuries=None, depth=None, rates=None, market=No
         for side, other, sign in (("away", "home", -1), ("home", "away", 1)):
             player_id, name, injury, start_chance, evidence = starter_candidate(game, side, history, injuries, depth, rates)
             row = {
-                "Kickoff": f"{game.gameday} {game.gametime if pd.notna(game.get('gametime')) else ''}".strip(),
+                "Kickoff": uk_kickoff(game.get("gameday"), game.get("gametime")),
                 "Game": f"{game.away_team} @ {game.home_team}", "Team": game[f"{side}_team"],
                 "Opponent": game[f"{other}_team"], "QB": name, "Injury report": injury, "Chance of starting": start_chance,
                 "Starter evidence": evidence, "player_id": player_id, "opponent_team": game[f"{other}_team"],
@@ -180,7 +205,7 @@ def render_weekly(schedule, fetched, starts, now, predictions=None, injuries=Non
     if schedule is None:
         st.info("Schedule unavailable.")
         return
-    st.caption(f"Schedule retrieved {fetched:%Y-%m-%d %H:%M} UTC. Kickoff times are US Eastern.")
+    st.caption(f"Schedule retrieved {fetched:%Y-%m-%d %H:%M} UTC. Kickoff times are UK time.")
     status = fixture_status(schedule, now)
     games = schedule.assign(Status=status).loc[schedule.game_type.isin(["REG", "POST"])]
     upcoming = games.loc[games.Status.eq("Upcoming")]
@@ -194,7 +219,8 @@ def render_weekly(schedule, fetched, starts, now, predictions=None, injuries=Non
     week = st.selectbox("Week", weeks, index=weeks.index(first), format_func=lambda w: f"{season} week {w}")
     selected = games.loc[games.season.eq(season) & games.week.eq(week)].sort_values(["gameday", "gametime", "home_team"])
     if starts.empty or "opponent_team" not in starts:
-        st.dataframe(selected[["gameday", "gametime", "away_team", "home_team", "Status"]], hide_index=True)
+        st.dataframe(selected.assign(Kickoff=uk_kickoffs(selected))[["Kickoff", "away_team", "home_team", "Status"]],
+                     hide_index=True)
         st.info("Quarterback history is unavailable, so no estimates can be shown.")
         return
     market = None

@@ -15,6 +15,7 @@
 ## Decision log
 
 - 7 December 2026. Issue #23: every `capture_odds.py` run that reaches The Odds API (normal and `--closing`) appends the time (UTC) and the credits left from the `x-requests-remaining` header to `data/odds/api_credits.csv`, even when no quotes are captured. The API key is never saved. The Research tab shows the newest line under "Model versus saved bookmaker odds" as "Odds API credits left this month: N of 500", with a yellow warning under 100 credits and "Credits not checked yet" when there is no file. Tested in `tests/test_api_credits.py`. After Codex review: if a later API request fails, `capture()` now passes the last balance the API reported on the error, and `capture_odds.py` saves it before failing. The capture workflows still skip their save-to-data-branch step when a run fails; changing that needs an edit in `.github/`, left for LP.
+- 7 December 2026. Issue #18: kickoff times on the This week and Fixture archive tabs are now shown in UK time (`Europe/London`), e.g. `Mon 14 Dec 18:00`, converted from the schedule's US Eastern `gameday` + `gametime` by `uk_kickoff()` in `weekly.py`. A missing time shows the date only. Display only: `kickoff_times()` in `odds.py` and every before-kickoff cut-off still use US Eastern and are unchanged. Tested in `tests/test_uk_kickoff.py`.
 - 7 December 2026. Issue #20: before the week's injury reports, the This week table's Injury report cell reads "No report yet (typical rate used)" and the Chance of starting column has hover help explaining the typical rate. This is a display-only relabel in `render_weekly` (`weekly.py`); `weekly_table`, `starter_candidate()`, `starters.py` and frozen forecasts are unchanged, so the numbers are the same. Tested in `tests/test_no_report_label.py`.
 - 7 December 2026. Issue #22: a "How this works" link to the plain-English explainer (https://claude.ai/artifact/FvcSjSeN8Fq4EnZysckV8N) now sits just under the title caption in `app.py`, above the tabs, so it shows whichever tab is open. Streamlit opens markdown links to other sites in a new tab. Tested in `tests/test_explainer_link.py`.
 - 7 December 2026. Issue #16: the This week tab now opens with a caption saying when the saved odds were last captured, using the newest `quoted_at_utc` in the saved odds (shown in UTC), or "No odds captured yet" when there are none. The helper lives in `weekly.py` so `odds.py` (high risk) is unchanged. Tested in `tests/test_odds_captured.py`.
@@ -39,7 +40,8 @@
 
 ## Test results
 
-- 7 December 2026 (issue #23, after Codex fix). Local Python 3.13: `python -m unittest discover -s tests -v` ran 63 tests, all OK; after merging main (issues #20 and #22) it ran 70 tests, all OK.
+- 7 December 2026 (issue #23, after Codex fix). Local Python 3.13: `python -m unittest discover -s tests -v` ran 63 tests, all OK; after merging main (issues #20 and #22) it ran 70 tests, all OK; after merging main again (issue #18) it ran 77 tests, all OK.
+- 7 December 2026 (issue #18). Local Python 3.13: `python -m unittest discover -s tests -v` ran 60 tests, all OK; after merging `main` (issue #22), 62 tests, all OK; after merging `main` (issue #20), 67 tests, all OK.
 - 7 December 2026 (issue #20). Local Python 3.13: `python -m unittest discover -s tests -v` ran 58 tests, all OK; after merging main (issue #22) it ran 60 tests, all OK.
 - 7 December 2026 (issue #22). Local Python 3.13: `python -m unittest discover -s tests -v` ran 55 tests, all OK.
 - 7 December 2026 (issue #16). Local Python 3.13: `python -m unittest discover -s tests -v` ran 53 tests, all OK.
