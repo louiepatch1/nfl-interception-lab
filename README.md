@@ -16,7 +16,7 @@ Open **This week** for every QB in the week's games: starter confidence, probabi
 
 ## Hosting
 
-The app runs on Hugging Face Spaces as a Docker Space (free CPU tier). `.github/workflows/deploy-hf.yml` copies the app to `https://huggingface.co/spaces/<hf-username>/nfl-interception-lab` on every push to `main`, creating the Space the first time. It needs one GitHub repository secret, `HF_TOKEN`, holding a Hugging Face access token with write permission. Without the secret the workflow does nothing. The same `Dockerfile` runs anywhere Docker does:
+The app is hosted on Streamlit Community Cloud from `main` (`app.py`). As a fallback, `.github/workflows/deploy-hf.yml` can be run by hand to copy the app to a Hugging Face Docker Space (`https://huggingface.co/spaces/<hf-username>/nfl-interception-lab`). It needs a GitHub secret `HF_TOKEN` with write permission, and Hugging Face now requires a PRO plan for Docker Spaces. The same `Dockerfile` runs anywhere Docker does:
 
 ```sh
 docker build -t nfl-lab . && docker run -p 8501:8501 nfl-lab

@@ -1,11 +1,10 @@
 name: Deploy to Hugging Face Space
 
 # Copies the app to https://huggingface.co/spaces/<your-hf-username>/nfl-interception-lab
-# on every push to main. Needs one repository secret, HF_TOKEN: a Hugging Face access token
-# with write permission. The Space is created automatically the first time.
+# when run by hand from the Actions tab. Needs one repository secret, HF_TOKEN: a Hugging Face
+# access token with write permission. Since late 2026 Hugging Face requires a PRO plan for Docker
+# Spaces on CPU hardware, so this stays manual while the app is hosted on Streamlit Community Cloud.
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 permissions:
