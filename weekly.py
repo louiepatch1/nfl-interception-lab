@@ -7,26 +7,11 @@ from data import fixture_status
 from starters import injury_category, start_rates, validate_start_rates
 from matchup import evaluate_matchups, market_comparison
 from odds import kickoff_times, market_view
+from paper import (VALUE_THRESHOLD, forecast_scores, latest_forecasts, load_ledger, paper_bets, paper_summary,
+                   settle, value_check)
 from model import CONFIG, MIN_HISTORY, calibration, fair_decimal_odds, log_loss, predict, replay, scorecard
 
 PERCENT = st.column_config.NumberColumn(format="percent")
-VALUE_THRESHOLD = 0.05  # expected return per £1 needed before a price is labelled value
-
-
-def value_check(probability, best_over, best_under, threshold=VALUE_THRESHOLD):
-    """Compare the model with the best saved price on each side.
-
-    Expected return per £1 staked = model probability × decimal price − 1. A side is labelled value
-    only when that return is at least the threshold, which leaves room for model error.
-    """
-    if pd.isna(probability) or (pd.isna(best_over) and pd.isna(best_under)):
-        return None, None
-    over = probability * best_over - 1 if pd.notna(best_over) else float("-inf")
-    under = (1 - probability) * best_under - 1 if pd.notna(best_under) else float("-inf")
-    side, edge = ("Over", over) if over >= under else ("Under", under)
-    if edge >= threshold:
-        return f"Value: {side.lower()} 0.5 at {best_over if side == 'Over' else best_under:.2f}", edge
-    return "No value", edge
 
 
 @st.cache_data(show_spinner="Replaying the model week by week…", ttl=3600)
@@ -172,9 +157,13 @@ def render_weekly(schedule, fetched, starts, now, predictions=None, injuries=Non
     if odds is not None and not odds.empty:
         market = market_view(odds, kickoff_times(schedule))
     table = weekly_table(selected, starts, injuries, depth, rates, market)
-    shown = [c for c in ["Kickoff", "Game", "Team", "QB", "Injury report", "Chance of starting", "P(1+ INT)",
-                         "Fair odds (decimal)", "Market P(1+ INT)", "Market fair odds", "Best over price",
-                         "Best under price", "Value check", "Model expected return", "Books",
+    if "Value check" in table:
+        rank = table["Value check"].fillna("").str.startswith("Value").map({True: 0, False: 1})
+        table = table.assign(_rank=rank, _edge=table["Model expected return"].fillna(-9)).sort_values(
+            ["_rank", "_edge"], ascending=[True, False]).drop(columns=["_rank", "_edge"])
+    shown = [c for c in ["Value check", "Model expected return", "QB", "Team", "Game", "Kickoff", "P(1+ INT)",
+                         "Fair odds (decimal)", "Market fair odds", "Best over price", "Best under price",
+                         "Market P(1+ INT)", "Injury report", "Chance of starting", "Books",
                          "Expected attempts", "Expected margin", "Game total", "QB INT per 100 attempts",
                          "Defence factor", "QB starts", "Starter evidence", "Status", "Actual starter", "Actual INTs"] if c in table]
     st.dataframe(table[shown], hide_index=True, width="stretch", column_config={
@@ -217,7 +206,56 @@ def render_weekly(schedule, fetched, starts, now, predictions=None, injuries=Non
             )
 
 
-def render_model_research(starts, schedule, predictions=None, odds=None, start_outcomes=None):
+def render_prospective_record(schedule, odds, appearances):
+    """Frozen forecasts scored after the games, and the paper record of value flags."""
+    st.subheader("Prospective record: frozen forecasts")
+    ledger = load_ledger()
+    if ledger.empty or schedule is None:
+        st.info("No frozen forecasts yet. They are saved automatically before kickoff each Thursday, Sunday and Monday.")
+        return
+    kickoffs = kickoff_times(schedule)
+    forecasts = latest_forecasts(ledger, kickoffs)
+    settled = settle(forecasts, appearances if appearances is not None else pd.DataFrame(
+        columns=["season", "week", "team", "player_id", "interceptions"]))
+    counts = settled.Result.value_counts()
+    st.caption(
+        f"{len(settled)} QB-games forecast before kickoff since {ledger.frozen_at_utc.min()[:10]}: "
+        f"{int(counts.get('1+ INT', 0) + counts.get('No INT', 0))} settled, {int(counts.get('Pending', 0))} pending, "
+        f"{int(counts.get('Void (did not play)', 0))} void. These were never seen by the model's tuning, so this is the cleanest test."
+    )
+    market = market_view(odds, kickoffs) if odds is not None and not odds.empty else None
+    scores = forecast_scores(settled, market)
+    if scores.empty:
+        st.info("No frozen forecast has a result yet. Scores appear after the first games finish and nflverse updates (usually the next day).")
+    else:
+        st.dataframe(scores, hide_index=True, column_config={
+            "Log loss": st.column_config.NumberColumn(format="%.4f"), "Brier": st.column_config.NumberColumn(format="%.4f")})
+        st.caption("Lower is better. Fewer than a few hundred QB-games is mostly noise.")
+    st.subheader("Paper record of value flags (£1 per flag, no real bets)")
+    bets = paper_bets(settled, market)
+    if bets.empty:
+        st.info("No value flags with saved prices yet.")
+        return
+    summary = paper_summary(bets)
+    if summary:
+        cols = st.columns(4)
+        cols[0].metric("Settled flags", summary["Bets settled"])
+        cols[1].metric("Profit", f"£{summary['Profit (£)']:+.2f}")
+        cols[2].metric("Return on stake", f"{summary['Return on stake']:+.1%}")
+        cols[3].metric("Largest drawdown", f"£{summary['Largest drawdown (£)']:.2f}")
+        st.caption(
+            f"95% interval for return on stake: {summary['95% interval low']:+.1%} to {summary['95% interval high']:+.1%} "
+            "(resampling whole weeks). A positive figure over a few weeks is not evidence of a lasting edge. "
+            f"{summary['Pending']} pending, {summary['Voids']} void."
+        )
+    st.dataframe(bets.drop(columns=["season", "week"]), hide_index=True, column_config={
+        "Price": st.column_config.NumberColumn(format="%.2f"),
+        "Model expected return": st.column_config.NumberColumn(format="percent"),
+        "Profit": st.column_config.NumberColumn(format="£%+.2f"),
+    })
+
+
+def render_model_research(starts, schedule, predictions=None, odds=None, start_outcomes=None, appearances=None):
     st.subheader("Attempts model: how well it has forecast")
     if predictions is None:
         predictions = validated_predictions(starts) if not starts.empty else pd.DataFrame()
@@ -257,6 +295,8 @@ def render_model_research(starts, schedule, predictions=None, odds=None, start_o
     by_season.insert(0, "Starts", scored.groupby("season").size())
     st.subheader("Log loss by season")
     st.dataframe(by_season.reset_index(), hide_index=True)
+
+    render_prospective_record(schedule, odds, appearances)
 
     if start_outcomes is not None and not start_outcomes.empty:
         st.subheader("Chance of starting from injury reports")

@@ -71,8 +71,8 @@ if not audit.empty and cohort == "Schedule-matched + inferred starters":
 st.caption(f"Active sample: {cohort} — {len(d)} appearances. Unknown starter status is excluded from starter-only samples.")
 
 
-def model_starts():
-    """Schedule-matched starts from 2018 onward for the model, independent of the sidebar selection."""
+def model_appearances():
+    """All QB appearances from 2018 onward for the model, independent of the sidebar selection."""
     pieces = []
     for season in range(HISTORY_START, year + 1):
         try:
@@ -82,12 +82,13 @@ def model_starts():
                 return pd.DataFrame()
     if not pieces or schedule is None:
         return pd.DataFrame()
-    history = reconcile_appearances(pd.concat(pieces, ignore_index=True), schedule)
-    return add_game_context(history.loc[history["Starter status"].eq("Starter")], schedule)
+    return reconcile_appearances(pd.concat(pieces, ignore_index=True), schedule)
 
 
 with st.spinner("Loading quarterback history since 2018…"):
-    starts = model_starts()
+    all_appearances = model_appearances()
+    starts = (add_game_context(all_appearances.loc[all_appearances["Starter status"].eq("Starter")], schedule)
+              if not all_appearances.empty else pd.DataFrame())
 predictions = validated_predictions(starts) if not starts.empty else pd.DataFrame()
 
 
@@ -313,7 +314,7 @@ with fixtures:
         else:
             st.info("No completed games in selected period.")
 with research:
-    render_model_research(starts, schedule, predictions, odds, start_outcomes)
+    render_model_research(starts, schedule, predictions, odds, start_outcomes, all_appearances)
     st.subheader("Data quality")
     st.caption("Starter status uses schedule QB identifiers where available. Unknown records are not inferred. Coverage is limited to appearances with at least one pass attempt.")
     st.dataframe(audit.groupby(["season","Starter status"],dropna=False).size().rename("Appearances").reset_index(),hide_index=True)
