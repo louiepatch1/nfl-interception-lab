@@ -14,6 +14,7 @@
 
 ## Decision log
 
+- 7 December 2026. Issue #18: kickoff times on the This week and Fixture archive tabs are now shown in UK time (`Europe/London`), e.g. `Mon 14 Dec 18:00`, converted from the schedule's US Eastern `gameday` + `gametime` by `uk_kickoff()` in `weekly.py`. A missing time shows the date only. Display only: `kickoff_times()` in `odds.py` and every before-kickoff cut-off still use US Eastern and are unchanged. Tested in `tests/test_uk_kickoff.py`.
 - 7 December 2026. Issue #16: the This week tab now opens with a caption saying when the saved odds were last captured, using the newest `quoted_at_utc` in the saved odds (shown in UTC), or "No odds captured yet" when there are none. The helper lives in `weekly.py` so `odds.py` (high risk) is unchanged. Tested in `tests/test_odds_captured.py`.
 - 7 December 2026. First autopilot test (issue 13, PR 14): Codex reviews only when a PR is opened or on an `@codex review` comment, not on later pushes, and auto-merge cannot be switched on once a PR has nothing pending. Added `.github/workflows/codex-review-gate.yml`, a `codex-review` commit status that passes only when Codex's review summary covers the PR's latest commit with no open findings. With it required on `main`, auto-merge can be switched on when a PR opens and still waits for Codex.
 - 7 December 2026. Issue #13: the README now has a "How autopilot works" section explaining in nine plain sentences how a `ready` issue is built by Claude, reviewed by Codex, tested and merged, and how to pause it. `tests/test_readme.py` checks the section exists and has 5 to 10 sentences.
@@ -36,6 +37,7 @@
 
 ## Test results
 
+- 7 December 2026 (issue #18). Local Python 3.13: `python -m unittest discover -s tests -v` ran 60 tests, all OK.
 - 7 December 2026 (issue #16). Local Python 3.13: `python -m unittest discover -s tests -v` ran 53 tests, all OK.
 - 7 December 2026 (issue #13). Local Python 3.13: `python -m unittest discover -s tests -v` ran 50 tests, all OK.
 - Initial GitHub Actions run [45304410819](https://github.com/louiepatch1/nfl-interception-lab/actions/runs/45304410819) installed dependencies and passed compilation and dependency checks. Unittest failed because Streamlit resolved the app path against the tests directory.
