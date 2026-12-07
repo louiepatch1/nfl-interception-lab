@@ -22,6 +22,11 @@ def injury_report_label(status):
     return NO_REPORT_LABEL if status == "No report yet" else status
 
 
+def market_text_column(**kwargs):
+    """Market numbers are shown as right-aligned text so an empty cell can show a dash, not "None"."""
+    return st.column_config.TextColumn(alignment="right", **kwargs)
+
+
 @st.cache_data(show_spinner="Replaying the model week by week…", ttl=3600)
 def validated_predictions(starts):
     """Attempts-model replay with the previous model and league rate on the same starts."""
@@ -164,6 +169,54 @@ def weekly_table(games, starts, injuries=None, depth=None, rates=None, market=No
     return table.rename(columns={"team_margin": "Expected margin", "total_line": "Game total"})
 
 
+MARKET_NUMBER_FORMATS = {
+    "Model expected return": "percent", "Market fair odds": "decimal", "Best over price": "decimal",
+    "Best under price": "decimal", "Market P(1+ INT)": "percent", "Books": "count",
+}
+NO_ODDS_YET = "Odds due Thursday"
+MISSING = "–"
+
+
+def _shown_number(value, kind):
+    """Text for one market number, written the way Streamlit's number formats show it."""
+    if pd.isna(value):
+        return MISSING
+    if kind == "percent":
+        return f"{value * 100:,.2f}".rstrip("0").rstrip(".") + "%"
+    if kind == "count":
+        return f"{int(value)}"
+    return f"{value:.2f}"
+
+
+def value_first(table):
+    """Value rows first, then by the model's expected return (best first)."""
+    if "Value check" not in table:
+        return table
+    rank = table["Value check"].fillna("").str.startswith("Value").map({True: 0, False: 1})
+    return table.assign(_rank=rank, _edge=table["Model expected return"].fillna(-9)).sort_values(
+        ["_rank", "_edge"], ascending=[True, False]).drop(columns=["_rank", "_edge"])
+
+
+def market_display(table):
+    """Display-only copy of the table: no market cell says "None".
+
+    Rows with no saved odds read "Odds due Thursday" in Value check. Empty market numbers show a dash.
+    Streamlit cannot leave a number cell blank, so these columns become text formatted as before.
+    Run this after sorting, because the numbers become text.
+    """
+    if "Value check" not in table:
+        return table
+    shown = table.copy()
+    priced = [c for c in ["Market P(1+ INT)", "Best over price", "Best under price"] if c in shown]
+    has_odds = shown[priced].notna().any(axis=1) if priced else pd.Series(False, index=shown.index)
+    check = shown["Value check"].astype(object)
+    shown["Value check"] = check.where(has_odds, NO_ODDS_YET).where(check.notna() | ~has_odds, MISSING)
+    for column, kind in MARKET_NUMBER_FORMATS.items():
+        if column in shown:
+            shown[column] = [_shown_number(v, kind) for v in shown[column]]
+    return shown
+
+
 def odds_captured_line(odds):
     """One line saying when the saved odds were last quoted, from the newest quoted_at_utc."""
     if odds is None or odds.empty or "quoted_at_utc" not in odds:
@@ -227,10 +280,7 @@ def render_weekly(schedule, fetched, starts, now, predictions=None, injuries=Non
     if odds is not None and not odds.empty:
         market = market_view(odds, kickoff_times(schedule))
     table = weekly_table(selected, starts, injuries, depth, rates, market)
-    if "Value check" in table:
-        rank = table["Value check"].fillna("").str.startswith("Value").map({True: 0, False: 1})
-        table = table.assign(_rank=rank, _edge=table["Model expected return"].fillna(-9)).sort_values(
-            ["_rank", "_edge"], ascending=[True, False]).drop(columns=["_rank", "_edge"])
+    table = market_display(value_first(table))
     shown = [c for c in ["Value check", "Model expected return", "QB", "Team", "Game", "Kickoff", "P(1+ INT)",
                          "Fair odds (decimal)", "Market fair odds", "Best over price", "Best under price",
                          "Market P(1+ INT)", "Injury report", "Chance of starting", "Books",
@@ -241,13 +291,14 @@ def render_weekly(schedule, fetched, starts, now, predictions=None, injuries=Non
     st.dataframe(table[shown], hide_index=True, width="stretch", column_config={
         "P(1+ INT)": PERCENT,
         "Chance of starting": st.column_config.NumberColumn(format="percent", help=START_CHANCE_HELP),
-        "Market P(1+ INT)": st.column_config.NumberColumn(format="percent", help="Median across US sportsbooks of the over-0.5 price with the bookmaker margin removed, from the latest saved quote before kickoff."),
+        "Market P(1+ INT)": market_text_column(help="Median across US sportsbooks of the over-0.5 price with the bookmaker margin removed, from the latest saved quote before kickoff."),
         "Fair odds (decimal)": st.column_config.NumberColumn(format="%.2f", help="The model's fair price for over 0.5: 1 ÷ P(1+ INT)."),
-        "Market fair odds": st.column_config.NumberColumn(format="%.2f", help="The bookmakers' price with their margin removed: 1 ÷ Market P(1+ INT)."),
-        "Best over price": st.column_config.NumberColumn(format="%.2f", help="Highest decimal price for over 0.5 interceptions among saved US sportsbook quotes, margin included."),
-        "Best under price": st.column_config.NumberColumn(format="%.2f", help="Highest decimal price for under 0.5 interceptions among saved US sportsbook quotes, margin included."),
-        "Value check": st.column_config.TextColumn(help=f"Value when the model expects at least {VALUE_THRESHOLD:.0%} return per £1 at the best available price on that side."),
-        "Model expected return": st.column_config.NumberColumn(format="percent", help="If the model were exactly right: model probability × best price − 1, for the better side."),
+        "Market fair odds": market_text_column(help="The bookmakers' price with their margin removed: 1 ÷ Market P(1+ INT)."),
+        "Best over price": market_text_column(help="Highest decimal price for over 0.5 interceptions among saved US sportsbook quotes, margin included."),
+        "Best under price": market_text_column(help="Highest decimal price for under 0.5 interceptions among saved US sportsbook quotes, margin included."),
+        "Value check": st.column_config.TextColumn(help=f"Value when the model expects at least {VALUE_THRESHOLD:.0%} return per £1 at the best available price on that side. \"{NO_ODDS_YET}\" means no odds are saved for this QB yet."),
+        "Books": market_text_column(),
+        "Model expected return": market_text_column(help="If the model were exactly right: model probability × best price − 1, for the better side."),
         "Expected attempts": st.column_config.NumberColumn(format="%.1f"),
         "Expected margin": st.column_config.NumberColumn(format="%+.1f", help="Points the team is expected to win by (negative = underdog), from the schedule's betting line."),
         "QB INT per 100 attempts": st.column_config.NumberColumn(format="%.2f", help="QB's rate, heavily pulled toward the league rate."),
