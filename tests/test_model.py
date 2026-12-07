@@ -129,6 +129,90 @@ class WeeklyTableTests(unittest.TestCase):
         self.assertIsNone(table.at["DDD", "Value check"])
 
 
+def predict_before_breakdown(history, targets, season, config):
+    """Copy of model.predict's probability maths before the breakdown columns were added (issue #24)."""
+    from model import _attempt_context_fit, _context_attempts
+    weight = np.exp(-config["decay"] * (season - history.season.to_numpy(float)))
+    h = history.assign(_w=weight, _wi=weight * history.interceptions, _wa=weight * history.attempts)
+    league_rate = h._wi.sum() / h._wa.sum()
+    qb = h.groupby("player_id")[["_wi", "_wa"]].sum()
+    defence = h.groupby("opponent_team")[["_wi", "_wa"]].sum()
+    qi = targets.player_id.map(qb._wi).fillna(0).to_numpy(float)
+    qa = targets.player_id.map(qb._wa).fillna(0).to_numpy(float)
+    di = targets.opponent_team.map(defence._wi).fillna(0).to_numpy(float)
+    da = targets.opponent_team.map(defence._wa).fillna(0).to_numpy(float)
+    qb_rate = (qi + config["kq"] * league_rate) / (qa + config["kq"])
+    defence_factor = (di + config["kd"] * league_rate) / (da + config["kd"]) / league_rate
+    coef, total_mean = _attempt_context_fit(history)
+    residual = history.attempts.to_numpy(float) - _context_attempts(history, coef, total_mean)
+    recent = (history.assign(_res=residual).sort_values(["season", "week"])
+              .groupby("player_id").tail(config["recent"]).groupby("player_id")._res.agg(["sum", "count"]))
+    qb_volume = (targets.player_id.map(recent["sum"]).fillna(0)
+                 / (targets.player_id.map(recent["count"]).fillna(0) + config["ka"])).to_numpy(float)
+    expected_attempts = np.clip(_context_attempts(targets, coef, total_mean) + qb_volume, 10, 60)
+    script = np.exp(-config["g"] * targets.team_margin.fillna(0).to_numpy(float))
+    return 1 - np.exp(-(qb_rate * defence_factor * expected_attempts * script))
+
+
+class BreakdownTests(unittest.TestCase):
+    def targets(self):
+        return pd.DataFrame([dict(player_id="qb-AAA", opponent_team="BBB", team_margin=-7.0, total_line=44.0),
+                             dict(player_id="qb-CCC", opponent_team="DDD", team_margin=3.0, total_line=50.0),
+                             dict(player_id="new", opponent_team="AAA", team_margin=None, total_line=None)]).astype(
+            {"team_margin": float, "total_line": float})
+
+    def test_probabilities_are_unchanged(self):
+        history = synthetic_starts()
+        for config in (CONFIG, weekly.CONFIG):
+            result = predict(history, self.targets(), 2022, config)
+            np.testing.assert_array_equal(result.Probability.to_numpy(),
+                                          predict_before_breakdown(history, self.targets(), 2022, config))
+        scored = replay(synthetic_starts(), CONFIG, first_season=2020, min_history=8)
+        self.assertFalse(scored.empty)
+
+    def test_pieces_multiply_back_to_expected_interceptions(self):
+        history = synthetic_starts()
+        result = predict(history, self.targets(), 2022, CONFIG)
+        product = (result["QB INT per attempt"] * result["Defence factor"] * result["Expected attempts"]
+                   * result["Game-script factor"])
+        np.testing.assert_allclose(product, result["Expected INTs"], rtol=1e-12)
+        np.testing.assert_allclose(1 - np.exp(-result["Expected INTs"]), result.Probability, rtol=1e-12)
+        aaa = history.loc[history.player_id.eq("qb-AAA")]
+        self.assertEqual(result["QB interceptions"].iloc[0], aaa.interceptions.sum())
+        self.assertEqual(result["QB attempts"].iloc[0], aaa.attempts.sum())
+        league = result["League INT per attempt"].iloc[0]
+        shrunk = ((result["QB weighted interceptions"] + CONFIG["kq"] * league)
+                  / (result["QB weighted attempts"] + CONFIG["kq"]))
+        np.testing.assert_allclose(shrunk, result["QB INT per attempt"], rtol=1e-12)
+        self.assertGreater(result["Game-script factor"].iloc[0], 1)  # underdog
+        self.assertLess(result["Game-script factor"].iloc[1], 1)  # favourite
+        self.assertTrue(np.isnan(result["QB raw INT per attempt"].iloc[2]))  # no history
+
+    def test_shown_breakdown_matches_table_probability(self):
+        starts = synthetic_starts(seasons=(2021, 2022))
+        game = dict(season=2022, week=7, game_type="REG", gameday="2022-10-23", gametime="13:00", game_id="g7",
+                    away_team="AAA", home_team="BBB", spread_line=3.0, total_line=44.0, Status="Upcoming")
+        with patch.object(weekly, "MIN_HISTORY", 8):
+            table = weekly.weekly_table(pd.DataFrame([game]), starts).set_index("Team")
+        row = table.loc["AAA"]
+        lines = weekly.why_this_number(row)
+        self.assertEqual(len(lines), 6)
+        self.assertIn(f"{row['P(1+ INT)']:.1%}", lines[5])
+        self.assertIn("lose by 3.0 points", lines[3])
+        shown = (round(100 * row["_why QB INT per attempt"], 3) / 100 * round(row["_why Defence factor"], 3)
+                 * round(row["_why Expected attempts"], 1) * round(row["_why Game-script factor"], 3))
+        self.assertAlmostEqual(1 - np.exp(-shown), row["P(1+ INT)"], places=3)
+
+    def test_qb_without_estimate_gets_message_not_error(self):
+        starts = synthetic_starts(seasons=(2022,), weeks=1)
+        game = dict(season=2022, week=7, game_type="REG", gameday="2022-10-23", gametime="13:00", game_id="g7",
+                    away_team="AAA", home_team="BBB", spread_line=3.0, total_line=44.0, Status="Upcoming")
+        table = weekly.weekly_table(pd.DataFrame([game]), starts)
+        self.assertNotIn("P(1+ INT)", table)
+        for _, row in table.iterrows():
+            self.assertIsNone(weekly.why_this_number(row))
+
+
 if __name__ == "__main__":
     unittest.main()
 

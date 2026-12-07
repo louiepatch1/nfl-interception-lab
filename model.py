@@ -97,10 +97,17 @@ def predict(history, targets, season, config=CONFIG):
     expected_attempts = np.clip(_context_attempts(targets, coef, total_mean) + qb_volume, 10, 60)
     script = np.exp(-config["g"] * targets.team_margin.fillna(0).to_numpy(float))
     expected_ints = qb_rate * defence_factor * expected_attempts * script
+    # Extra columns for the "Why this number?" breakdown; they do not feed into the probability.
+    own = history.groupby("player_id")[["interceptions", "attempts"]].sum()
     return pd.DataFrame({
         "QB INT per attempt": qb_rate, "Defence factor": defence_factor,
         "Expected attempts": expected_attempts, "Expected INTs": expected_ints,
         "Probability": 1 - np.exp(-expected_ints),
+        "QB interceptions": targets.player_id.map(own.interceptions).fillna(0).to_numpy(float),
+        "QB attempts": targets.player_id.map(own.attempts).fillna(0).to_numpy(float),
+        "QB weighted interceptions": qi, "QB weighted attempts": qa,
+        "QB raw INT per attempt": np.divide(qi, qa, out=np.full(len(qa), np.nan), where=qa > 0),
+        "League INT per attempt": league_rate, "Game-script factor": script,
     }, index=targets.index)
 
 
