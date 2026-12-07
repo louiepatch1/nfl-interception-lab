@@ -6,7 +6,7 @@ import streamlit as st
 from data import fixture_status
 from starters import injury_category, start_rates, validate_start_rates
 from matchup import evaluate_matchups, market_comparison
-from odds import kickoff_times, market_view
+from odds import FREE_CREDITS, kickoff_times, load_credits, market_view
 from paper import (VALUE_THRESHOLD, blend_weight, first_forecasts, forecast_scores, latest_forecasts, load_ledger,
                    movement_summary, paper_bets, paper_summary, price_movement,
                    settle, value_check)
@@ -140,6 +140,31 @@ def odds_captured_line(odds):
     if pd.isna(newest):
         return "No odds captured yet"
     return f"Odds last captured: {newest:%Y-%m-%d %H:%M} UTC"
+
+
+LOW_CREDITS = 100
+
+
+def credits_status(credits):
+    """("warning" or "info", message) for the newest saved Odds API credit check."""
+    if credits is None or credits.empty or not {"checked_at_utc", "credits_remaining"} <= set(credits.columns):
+        return "info", "Credits not checked yet"
+    checks = pd.DataFrame({"checked": pd.to_datetime(credits.checked_at_utc, utc=True, errors="coerce"),
+                           "left": pd.to_numeric(credits.credits_remaining, errors="coerce")}).dropna()
+    if checks.empty:
+        return "info", "Credits not checked yet"
+    newest = checks.sort_values("checked", kind="stable").iloc[-1]
+    left = int(newest.left)
+    message = f"Odds API credits left this month: {left} of {FREE_CREDITS} (checked {newest.checked:%Y-%m-%d %H:%M} UTC)"
+    if left < LOW_CREDITS:
+        return "warning", (message + ". The free credits are running low, so odds captures may stop before "
+                           "the month resets.")
+    return "info", message
+
+
+def render_credits(credits):
+    level, message = credits_status(credits)
+    (st.warning if level == "warning" else st.caption)(message)
 
 
 def render_weekly(schedule, fetched, starts, now, predictions=None, injuries=None, depth=None, rates=None, odds=None):
@@ -374,6 +399,7 @@ def render_model_research(starts, schedule, predictions=None, odds=None, start_o
             st.caption("Brier score for predicting whether the incumbent starts; lower is better.")
 
     st.subheader("Model versus saved bookmaker odds")
+    render_credits(st.cache_data(ttl=900, show_spinner=False)(load_credits)(remote=True))
     saved = pd.DataFrame() if odds is None else odds.loc[pd.to_numeric(odds.point, errors="coerce").eq(0.5)].dropna(subset=["game_id", "player_id"])
     if saved.empty or schedule is None:
         st.info("No saved interception odds yet. Once the weekly odds capture runs, finished games are scored here automatically.")

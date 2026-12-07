@@ -15,6 +15,9 @@ import pandas as pd
 from datastore import read_saved_csv
 
 ODDS_FILE = Path(__file__).resolve().parent / "data" / "odds" / "interception_odds.csv"
+CREDITS_FILE = ODDS_FILE.parent / "api_credits.csv"  # one line per capture run: time and credits left
+CREDITS_COLUMNS = ["checked_at_utc", "credits_remaining"]
+FREE_CREDITS = 500  # The Odds API free plan, per month
 API = "https://api.the-odds-api.com/v4/sports/americanfootball_nfl"
 MARKET = "player_pass_interceptions"
 CLOSING_WINDOW = timedelta(minutes=60)  # the closing snapshot is taken within this time before kickoff
@@ -166,6 +169,23 @@ def load_odds(path=ODDS_FILE, remote=False):
     if not Path(path).exists():
         return pd.DataFrame(columns=COLUMNS)
     return pd.read_csv(path, dtype=dtype)
+
+
+def save_credits(remaining, now, path=CREDITS_FILE):
+    """Append the time (UTC) and the credits left this month, from the x-requests-remaining header."""
+    credits = pd.to_numeric(pd.Series([remaining]), errors="coerce").iloc[0]
+    line = pd.DataFrame([{"checked_at_utc": now.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                          "credits_remaining": None if pd.isna(credits) else int(credits)}], columns=CREDITS_COLUMNS)
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    line.to_csv(path, mode="a", header=not path.exists() or path.stat().st_size == 0, index=False)
+
+
+def load_credits(path=CREDITS_FILE, remote=False):
+    """Saved credit checks, or None if there are none. remote=True reads the data-branch copy (see datastore.py)."""
+    if remote:
+        return read_saved_csv("data/odds/api_credits.csv", path)
+    return pd.read_csv(path) if Path(path).exists() else None
 
 
 def market_view(odds, kickoffs):

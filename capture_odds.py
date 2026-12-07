@@ -2,6 +2,7 @@
 
 Needs the environment variable ODDS_API_KEY (free key from https://the-odds-api.com).
 Each game with props costs one credit of the free plan's 500 per month.
+Every run that reaches the API also appends the time and credits left to data/odds/api_credits.csv.
 
     python capture_odds.py            # every game in the next four days
     python capture_odds.py --closing  # closing prices: only games starting within the next hour,
@@ -15,7 +16,7 @@ from datetime import datetime, timezone
 import pandas as pd
 
 from data import load_depth_chart, load_player_stats, read_schedule
-from odds import CLOSING_WINDOW, ODDS_FILE, capture, closing_captured, load_odds, repair_game_ids
+from odds import CLOSING_WINDOW, ODDS_FILE, capture, closing_captured, load_odds, repair_game_ids, save_credits
 
 
 def roster(season):
@@ -47,6 +48,7 @@ def main():
                                   skip_events=closing_captured(load_odds()))
     else:
         rows, remaining = capture(key, schedule, roster(season), now=now)
+    save_credits(remaining, now)
     print(f"Captured {len(rows)} {'closing ' if closing else ''}quotes; {remaining} API credits left this month.")
     if rows.empty:
         return 0
