@@ -117,7 +117,7 @@ rates = None
 if not start_outcomes.empty:
     earlier = start_outcomes.loc[start_outcomes.season.lt(year)]
     rates = start_rates(earlier if not earlier.empty else start_outcomes).set_index("Injury category")["Chance of starting"].to_dict()
-odds = load_odds()
+odds = st.cache_data(ttl=900, show_spinner=False)(load_odds)(remote=True)
 weekly, overview, qb, defence, fixtures, research = st.tabs(
     ["This week", "Overview", "QB explorer", "Defence explorer", "Fixture archive", "Research"]
 )

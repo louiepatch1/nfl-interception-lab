@@ -259,7 +259,7 @@ def render_leg_scorecard(ledger, kickoffs, settled, market, odds):
 def render_prospective_record(schedule, odds, appearances):
     """Frozen forecasts scored after the games, and the paper record of value flags."""
     st.subheader("Prospective record: frozen forecasts")
-    ledger = load_ledger()
+    ledger = st.cache_data(ttl=900, show_spinner=False)(load_ledger)(remote=True)
     if ledger.empty or schedule is None:
         st.info("No frozen forecasts yet. They are saved automatically before kickoff each Thursday, Sunday and Monday.")
         return

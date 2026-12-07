@@ -11,6 +11,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from datastore import read_saved_csv
+
 LEDGER = Path(__file__).resolve().parent / "data" / "ledger" / "forecasts.csv"
 VALUE_THRESHOLD = 0.05  # expected return per £1 needed before a price is labelled value
 
@@ -31,10 +33,15 @@ def value_check(probability, best_over, best_under, threshold=VALUE_THRESHOLD):
     return "No value", edge
 
 
-def load_ledger(path=LEDGER):
+def load_ledger(path=LEDGER, remote=False):
+    """Frozen forecasts. remote=True reads the newest copy from the data branch (see datastore.py)."""
+    dtype = {"game_id": str, "player_id": str}
+    if remote:
+        frame = read_saved_csv("data/ledger/forecasts.csv", path, dtype=dtype)
+        return pd.DataFrame() if frame is None else frame
     if not Path(path).exists():
         return pd.DataFrame()
-    return pd.read_csv(path, dtype={"game_id": str, "player_id": str})
+    return pd.read_csv(path, dtype=dtype)
 
 
 def latest_forecasts(ledger, kickoffs):

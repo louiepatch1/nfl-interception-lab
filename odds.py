@@ -1,6 +1,7 @@
 """Quarterback interception prop odds: capture from The Odds API and summarise against the model.
 
-Snapshots are appended to data/odds/interception_odds.csv by .github/workflows/odds-capture.yml.
+Snapshots are appended to data/odds/interception_odds.csv by .github/workflows/odds-capture.yml,
+which saves the file to the `data` branch.
 Only US sportsbooks carry player props on The Odds API. Prices are decimal.
 """
 
@@ -10,6 +11,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pandas as pd
+
+from datastore import read_saved_csv
 
 ODDS_FILE = Path(__file__).resolve().parent / "data" / "odds" / "interception_odds.csv"
 API = "https://api.the-odds-api.com/v4/sports/americanfootball_nfl"
@@ -154,10 +157,15 @@ def closing_captured(odds, window=CLOSING_WINDOW):
     return set(odds.loc[near, "event_id"].dropna())
 
 
-def load_odds(path=ODDS_FILE):
+def load_odds(path=ODDS_FILE, remote=False):
+    """Saved odds snapshots. remote=True reads the newest copy from the data branch (see datastore.py)."""
+    dtype = {"game_id": str, "player_id": str, "sportsbook": str, "event_id": str}
+    if remote:
+        frame = read_saved_csv("data/odds/interception_odds.csv", path, dtype=dtype)
+        return pd.DataFrame(columns=COLUMNS) if frame is None else frame
     if not Path(path).exists():
         return pd.DataFrame(columns=COLUMNS)
-    return pd.read_csv(path, dtype={"game_id": str, "player_id": str, "sportsbook": str, "event_id": str})
+    return pd.read_csv(path, dtype=dtype)
 
 
 def market_view(odds, kickoffs):
