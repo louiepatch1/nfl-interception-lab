@@ -118,11 +118,25 @@ class WeeklyTableTests(unittest.TestCase):
 
     def test_market_columns_join_on_game_and_player(self):
         starts = synthetic_starts(seasons=(2022,))
-        market = pd.DataFrame([dict(game_id="g7", player_id="qb-CCC", Books=2, **{"Market P(1+ INT)": 0.45})])
+        market = pd.DataFrame([dict(game_id="g7", player_id="qb-CCC", Books=2, **{
+            "Market P(1+ INT)": 0.45, "Best over price": 5.0, "Best under price": 1.7})])
         table = self.table(self.game(away_team="CCC", home_team="DDD"), starts, market=market)
         self.assertAlmostEqual(table.at["CCC", "Market P(1+ INT)"], 0.45)
         self.assertTrue(pd.isna(table.at["DDD", "Market P(1+ INT)"]))
+        self.assertAlmostEqual(table.at["CCC", "Market fair odds"], 1 / 0.45)
+        self.assertEqual(table.at["CCC", "Value check"], "Value: over 0.5 at 5.00")
+        self.assertIsNone(table.at["DDD", "Value check"])
 
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ValueCheckTests(unittest.TestCase):
+    def test_value_requires_threshold_and_picks_better_side(self):
+        self.assertEqual(weekly.value_check(0.55, 2.0, 1.8)[0], "Value: over 0.5 at 2.00")
+        label, edge = weekly.value_check(0.52, 2.0, 1.8)
+        self.assertEqual(label, "No value")
+        self.assertAlmostEqual(edge, 0.04)
+        self.assertEqual(weekly.value_check(0.40, 1.9, 1.95)[0], "Value: under 0.5 at 1.95")
+        self.assertEqual(weekly.value_check(0.5, float("nan"), float("nan")), (None, None))
