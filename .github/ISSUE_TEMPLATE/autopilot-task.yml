@@ -1,0 +1,27 @@
+name: Autopilot task
+description: A small, well-defined change for Claude to build and Codex to review.
+title: "[Task] "
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: What should change
+      description: Describe the change in plain words. One small change per issue.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: How will we know it is done? List checks, for example "a test covers X" or "the Weekly tab shows Y".
+      placeholder: |
+        - [ ] ...
+        - [ ] ...
+    validations:
+      required: true
+  - type: checkboxes
+    id: risk
+    attributes:
+      label: Risk
+      options:
+        - label: High risk (changes the statistics, data sources or libraries). LP will merge by hand.
