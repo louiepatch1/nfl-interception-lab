@@ -1,0 +1,46 @@
+name: Capture closing odds
+
+# One extra price snapshot per game, taken in the hour before kickoff, so the Research tab can
+# measure closing line value: did prices move towards the model after its forecast was frozen?
+# Each run lists upcoming games (free) and fetches only games starting within the next hour that
+# have no closing snapshot yet, so each game costs one credit of the free plan's 500 a month
+# (about 16 a week). Runs hourly at :35 during NFL game windows, September to February.
+on:
+  schedule:
+    - cron: '35 12-23 * 1,2,9-12 0,4,5,6'  # Thu, Fri, Sat, Sun daytime and evening (UTC)
+    - cron: '35 0,1 * 1,2,9-12 0,1,2,5,6'  # night games that kick off after midnight UTC
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: odds-capture
+  cancel-in-progress: false
+
+jobs:
+  closing:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      ODDS_API_KEY: ${{ secrets.ODDS_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - run: python capture_odds.py --closing
+      - name: Commit new records
+        run: |
+          if [ -n "$(git status --porcelain data)" ]; then
+            git config user.name "github-actions"
+            git config user.email "github-actions@users.noreply.github.com"
+            git add data
+            git commit -m "Capture closing odds $(date -u +%Y-%m-%dT%H:%MZ)"
+            git pull --rebase origin main
+            git push origin HEAD:main
+          else
+            echo "Nothing new."
+          fi

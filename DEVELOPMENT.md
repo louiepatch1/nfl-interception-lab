@@ -151,3 +151,10 @@ The tuning period picks 3,200. 2025 slightly prefers 800 and 2026 prefers 3,200 
 
 ### Prospective record
 The Research tab now scores the last forecast frozen before kickoff for each QB-game. Outcomes come from nflverse. A QB who did not attempt a pass is void. Scores are shown for the model, the no-vig market on the same games, and 50%. A paper record stakes £1 on every value flag at the best saved pre-kickoff price, with totals, return on stake, a week-clustered 95% interval and the largest drawdown. No real bets are placed. The weekly table now leads with the value check and sorts value rows first.
+
+### Leg scorecard and closing prices
+Accas multiply leg edge, so the edge is checked leg by leg first (design: acca value metric write-up in the project, 7 December 2026). The Research tab's Prospective record now adds:
+
+- Blend weight: the w that minimises log loss of w × model + (1 − w) × no-vig market on settled, priced QB-games, with a week-resampled 95% range. w near 0 means the model adds nothing to the market. This w is meant to feed the planned cautious acca value.
+- Closing line value: for the first forecast frozen for each QB-game, the median no-vig market at the freeze versus the closing snapshot, signed towards the model; and for value flags, opening best price × closing no-vig probability − 1.
+- Closing snapshots: `.github/workflows/closing-odds.yml` runs `capture_odds.py --closing` hourly at :35 during game windows (September to February), fetching only games that start within the next hour and have no closing snapshot yet. Listing events is free, so this costs about one credit per game.
