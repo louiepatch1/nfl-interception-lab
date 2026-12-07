@@ -1,0 +1,157 @@
+"""Quarterback interception prop odds: capture from The Odds API and summarise against the model.
+
+Snapshots are appended to data/odds/interception_odds.csv by .github/workflows/odds-capture.yml.
+Only US sportsbooks carry player props on The Odds API. Prices are decimal.
+"""
+
+import re
+import unicodedata
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pandas as pd
+
+ODDS_FILE = Path(__file__).resolve().parent / "data" / "odds" / "interception_odds.csv"
+API = "https://api.the-odds-api.com/v4/sports/americanfootball_nfl"
+MARKET = "player_pass_interceptions"
+COLUMNS = ["quoted_at_utc", "captured_at_utc", "event_id", "commence_time", "game_id", "team", "player_id",
+           "player_name", "sportsbook", "point", "over_decimal", "under_decimal"]
+
+TEAM_CODES = {
+    "Arizona Cardinals": "ARI", "Atlanta Falcons": "ATL", "Baltimore Ravens": "BAL", "Buffalo Bills": "BUF",
+    "Carolina Panthers": "CAR", "Chicago Bears": "CHI", "Cincinnati Bengals": "CIN", "Cleveland Browns": "CLE",
+    "Dallas Cowboys": "DAL", "Denver Broncos": "DEN", "Detroit Lions": "DET", "Green Bay Packers": "GB",
+    "Houston Texans": "HOU", "Indianapolis Colts": "IND", "Jacksonville Jaguars": "JAX", "Kansas City Chiefs": "KC",
+    "Las Vegas Raiders": "LV", "Los Angeles Chargers": "LAC", "Los Angeles Rams": "LA", "Miami Dolphins": "MIA",
+    "Minnesota Vikings": "MIN", "New England Patriots": "NE", "New Orleans Saints": "NO", "New York Giants": "NYG",
+    "New York Jets": "NYJ", "Philadelphia Eagles": "PHI", "Pittsburgh Steelers": "PIT", "San Francisco 49ers": "SF",
+    "Seattle Seahawks": "SEA", "Tampa Bay Buccaneers": "TB", "Tennessee Titans": "TEN", "Washington Commanders": "WAS",
+}
+
+
+def name_key(name):
+    """Lower-case name without accents, punctuation or suffixes, for matching across sources."""
+    text = unicodedata.normalize("NFKD", str(name)).encode("ascii", "ignore").decode().lower()
+    text = re.sub(r"[^a-z ]", "", text)
+    return " ".join(w for w in text.split() if w not in {"jr", "sr", "ii", "iii", "iv", "v"})
+
+
+def match_game(schedule, home, away, commence):
+    """nflverse game_id for an Odds API event, by teams and kickoff date within a day."""
+    games = schedule.loc[schedule.home_team.eq(home) & schedule.away_team.eq(away)].copy()
+    if games.empty:
+        return None
+    dates = pd.to_datetime(games.gameday, errors="coerce").dt.tz_localize("UTC")
+    close = (dates - commence).dt.total_seconds().abs().le(86400)
+    return games.loc[close, "game_id"].iloc[0] if close.any() else None
+
+
+def parse_event(event, schedule, roster, captured_at):
+    """Rows of paired over/under quotes for one event. roster: player_id, player_name, team."""
+    home, away = TEAM_CODES.get(event.get("home_team")), TEAM_CODES.get(event.get("away_team"))
+    commence = pd.Timestamp(event["commence_time"])
+    game_id = match_game(schedule, home, away, commence) if home and away else None
+    lookup = {}
+    for row in roster.loc[roster.team.isin([home, away])].itertuples():
+        lookup.setdefault(name_key(row.player_name), (row.player_id, row.team))
+    rows = []
+    for book in event.get("bookmakers", []):
+        for market in book.get("markets", []):
+            if market.get("key") != MARKET:
+                continue
+            prices = {}
+            for outcome in market.get("outcomes", []):
+                key = (outcome.get("description"), outcome.get("point"))
+                prices.setdefault(key, {})[outcome.get("name")] = outcome.get("price")
+            for (player, point), sides in prices.items():
+                if "Over" not in sides or "Under" not in sides:
+                    continue
+                player_id, team = lookup.get(name_key(player), (None, None))
+                rows.append({
+                    "quoted_at_utc": market.get("last_update") or book.get("last_update") or captured_at,
+                    "captured_at_utc": captured_at, "event_id": event.get("id"), "commence_time": event["commence_time"],
+                    "game_id": game_id, "team": team, "player_id": player_id, "player_name": player,
+                    "sportsbook": book.get("key"), "point": point,
+                    "over_decimal": sides["Over"], "under_decimal": sides["Under"],
+                })
+    return rows
+
+
+def capture(api_key, schedule, roster, now=None, days_ahead=4, get=None):
+    """Fetch current interception props for games starting within days_ahead. Returns (rows, credits left)."""
+    get = get or _get
+    now = now or datetime.now(timezone.utc)
+    captured_at = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+    events = get(f"{API}/events", params={"apiKey": api_key}, timeout=30)
+    events.raise_for_status()
+    rows, remaining = [], events.headers.get("x-requests-remaining")
+    for event in events.json():
+        start = pd.Timestamp(event["commence_time"])
+        if not (now < start <= now + timedelta(days=days_ahead)):
+            continue
+        response = get(f"{API}/events/{event['id']}/odds", timeout=30, params={
+            "apiKey": api_key, "regions": "us", "markets": MARKET, "oddsFormat": "decimal", "dateFormat": "iso",
+        })
+        if response.status_code == 404:
+            continue
+        response.raise_for_status()
+        remaining = response.headers.get("x-requests-remaining", remaining)
+        rows += parse_event(response.json(), schedule, roster, captured_at)
+    return pd.DataFrame(rows, columns=COLUMNS), remaining
+
+
+class _Response:
+    def __init__(self, status_code, body, headers):
+        self.status_code, self._body, self.headers = status_code, body, headers
+
+    def json(self):
+        import json
+        return json.loads(self._body)
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise RuntimeError(f"The Odds API returned HTTP {self.status_code}: {self._body[:200]}")
+
+
+def _get(url, params, timeout):
+    import urllib.error
+    import urllib.parse
+    import urllib.request
+    try:
+        with urllib.request.urlopen(f"{url}?{urllib.parse.urlencode(params)}", timeout=timeout) as reply:
+            return _Response(reply.status, reply.read().decode(), dict(reply.headers))
+    except urllib.error.HTTPError as error:
+        return _Response(error.code, error.read().decode(), dict(error.headers))
+
+
+def load_odds(path=ODDS_FILE):
+    if not Path(path).exists():
+        return pd.DataFrame(columns=COLUMNS)
+    return pd.read_csv(path, dtype={"game_id": str, "player_id": str, "sportsbook": str, "event_id": str})
+
+
+def market_view(odds, kickoffs):
+    """Latest pre-kickoff 0.5-line quote per book; then per QB-game the median no-vig probability and best prices.
+
+    kickoffs: game_id and kickoff (timezone-aware).
+    """
+    quotes = odds.loc[pd.to_numeric(odds.point, errors="coerce").eq(0.5)].dropna(subset=["game_id", "player_id"]).copy()
+    if quotes.empty:
+        return pd.DataFrame(columns=["game_id", "player_id", "Books", "Market P(1+ INT)", "Best over price", "Best under price", "Quote time"])
+    quotes["quoted"] = pd.to_datetime(quotes.quoted_at_utc, utc=True, errors="coerce")
+    quotes = quotes.merge(kickoffs, on="game_id")
+    quotes = quotes.loc[quotes.quoted.lt(quotes.kickoff)]
+    quotes = quotes.sort_values("quoted").drop_duplicates(["game_id", "player_id", "sportsbook"], keep="last")
+    over, under = 1 / quotes.over_decimal, 1 / quotes.under_decimal
+    quotes["novig"] = over / (over + under)
+    return quotes.groupby(["game_id", "player_id"]).agg(**{
+        "Books": ("sportsbook", "nunique"), "Market P(1+ INT)": ("novig", "median"),
+        "Best over price": ("over_decimal", "max"), "Best under price": ("under_decimal", "max"),
+        "Quote time": ("quoted", "max"),
+    }).reset_index()
+
+
+def kickoff_times(schedule):
+    games = schedule[["game_id", "gameday", "gametime"]].dropna().drop_duplicates("game_id")
+    kickoff = pd.to_datetime(games.gameday + " " + games.gametime, errors="coerce")
+    return games.assign(kickoff=kickoff.dt.tz_localize("America/New_York", ambiguous="NaT", nonexistent="NaT"))[["game_id", "kickoff"]]

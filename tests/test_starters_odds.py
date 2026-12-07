@@ -1,0 +1,97 @@
+import unittest
+from datetime import datetime, timezone
+
+import pandas as pd
+
+from odds import capture, market_view, name_key, parse_event
+from starters import incumbent_outcomes, injury_category, start_rates, validate_start_rates
+
+
+class StarterTests(unittest.TestCase):
+    def test_categories(self):
+        self.assertEqual(injury_category("Questionable", None), "Questionable")
+        self.assertEqual(injury_category(None, "Did Not Participate In Practice"), "Not listed, missed practice")
+        self.assertEqual(injury_category(None, None), "Not listed")
+
+    def test_incumbent_outcomes_and_rates(self):
+        starts = pd.DataFrame(dict(season=2020, team=["OAK"] * 3, week=[1, 2, 3], player_id=["a", "a", "b"]))
+        injuries = pd.DataFrame([dict(season=2020, week=3, team="LV", gsis_id="a", report_status="Out", practice_status=None)])
+        outcomes = incumbent_outcomes(starts, injuries)
+        self.assertEqual(outcomes.started.tolist(), [1, 0])
+        self.assertEqual(outcomes["Injury category"].tolist(), ["Not listed", "Out"])
+        rates = start_rates(outcomes).set_index("Injury category")
+        self.assertAlmostEqual(rates.at["Out", "Chance of starting"], 1 / 3)
+        self.assertAlmostEqual(rates.at["Not listed", "Chance of starting"], 2 / 3)
+
+    def test_validation_uses_only_earlier_seasons(self):
+        outcomes = pd.DataFrame(dict(season=[2020, 2020, 2021], started=[1, 0, 1],
+                                     **{"Injury category": ["Not listed", "Out", "Not listed"]}))
+        result = validate_start_rates(outcomes, 2021).set_index("Forecast")
+        self.assertAlmostEqual(result.at["By injury category", "Brier"], (1 - 2 / 3) ** 2)
+        self.assertAlmostEqual(result.at["One overall rate", "Brier"], 0.25)
+
+
+EVENT = {
+    "id": "evt1", "commence_time": "2026-12-13T18:00:00Z", "home_team": "Baltimore Ravens", "away_team": "Tampa Bay Buccaneers",
+    "bookmakers": [{"key": "fanduel", "markets": [{"key": "player_pass_interceptions", "last_update": "2026-12-10T19:00:05Z", "outcomes": [
+        {"name": "Over", "description": "Baker Mayfield", "price": 1.95, "point": 0.5},
+        {"name": "Under", "description": "Baker Mayfield", "price": 1.87, "point": 0.5},
+        {"name": "Over", "description": "Jacoby Brissett", "price": 2.1, "point": 0.5},
+    ]}]}],
+}
+SCHEDULE = pd.DataFrame([dict(game_id="2026_14_TB_BAL", season=2026, week=14, gameday="2026-12-13", gametime="13:00",
+                              home_team="BAL", away_team="TB")])
+ROSTER = pd.DataFrame([dict(player_id="00-1", player_name="Baker Mayfield", team="TB")])
+
+
+class OddsTests(unittest.TestCase):
+    def test_name_key_ignores_suffixes_and_accents(self):
+        self.assertEqual(name_key("Michael Penix Jr."), "michael penix")
+        self.assertEqual(name_key("Gardner Minshew II"), name_key("Gardner Minshew"))
+
+    def test_parse_keeps_only_paired_quotes_and_maps_ids(self):
+        rows = pd.DataFrame(parse_event(EVENT, SCHEDULE, ROSTER, "2026-12-10T19:01:00Z"))
+        self.assertEqual(len(rows), 1)
+        row = rows.iloc[0]
+        self.assertEqual((row.game_id, row.player_id, row.team, row.sportsbook), ("2026_14_TB_BAL", "00-1", "TB", "fanduel"))
+        self.assertEqual((row.over_decimal, row.under_decimal), (1.95, 1.87))
+
+    def test_capture_skips_started_and_distant_games(self):
+        calls = []
+
+        class Reply:
+            def __init__(self, body):
+                self.body, self.status_code, self.headers = body, 200, {"x-requests-remaining": "480"}
+
+            def json(self):
+                return self.body
+
+            def raise_for_status(self):
+                pass
+
+        def get(url, params, timeout):
+            calls.append(url)
+            if url.endswith("/events"):
+                return Reply([EVENT, dict(EVENT, id="old", commence_time="2026-12-01T18:00:00Z"),
+                              dict(EVENT, id="far", commence_time="2026-12-30T18:00:00Z")])
+            return Reply(EVENT)
+
+        rows, remaining = capture("key", SCHEDULE, ROSTER, now=datetime(2026, 12, 10, 19, tzinfo=timezone.utc), get=get)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(remaining, "480")
+        self.assertEqual(sum("/odds" in c for c in calls), 1)
+
+    def test_market_view_uses_latest_pregame_quote_and_removes_margin(self):
+        odds = pd.DataFrame([
+            dict(game_id="g", player_id="p", sportsbook="a", point=0.5, quoted_at_utc="2026-12-10T19:00:00Z", over_decimal=2.0, under_decimal=1.8),
+            dict(game_id="g", player_id="p", sportsbook="a", point=0.5, quoted_at_utc="2026-12-13T17:00:00Z", over_decimal=1.9, under_decimal=1.9),
+            dict(game_id="g", player_id="p", sportsbook="a", point=0.5, quoted_at_utc="2026-12-13T19:00:00Z", over_decimal=3.0, under_decimal=1.3),
+        ])
+        kickoffs = pd.DataFrame([dict(game_id="g", kickoff=pd.Timestamp("2026-12-13 13:00", tz="America/New_York"))])
+        view = market_view(odds, kickoffs).iloc[0]
+        self.assertAlmostEqual(view["Market P(1+ INT)"], 0.5)
+        self.assertEqual(view.Books, 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

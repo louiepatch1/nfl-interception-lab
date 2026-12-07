@@ -73,27 +73,55 @@ class ModelTests(unittest.TestCase):
 
 
 class WeeklyTableTests(unittest.TestCase):
-    def test_starter_confidence_and_estimates(self):
-        starts = synthetic_starts(seasons=(2021, 2022))
-        game = dict(season=2022, week=7, game_type="REG", gameday="2022-10-23", gametime="13:00",
-                    away_team="AAA", home_team="BBB", spread_line=3.0, total_line=44.0,
-                    away_qb_id="qb-AAA", away_qb_name="QB AAA", home_qb_id="backup", home_qb_name="Backup",
-                    Status="Upcoming")
+    rates = {"Out": 0.01, "Doubtful": 0.04, "Questionable": 0.57, "Not listed, missed practice": 0.44, "Not listed": 0.94}
+
+    def game(self, **extra):
+        return dict(dict(season=2022, week=7, game_type="REG", gameday="2022-10-23", gametime="13:00",
+                         game_id="g7", away_team="AAA", home_team="BBB", spread_line=3.0, total_line=44.0,
+                         Status="Upcoming"), **extra)
+
+    def table(self, game, starts, injuries=None, depth=None, market=None):
         with patch.object(weekly, "MIN_HISTORY", 8):
-            table = weekly.weekly_table(pd.DataFrame([game]), starts).set_index("Team")
-        self.assertEqual(table.at["AAA", "Starter confidence"], "High")
-        self.assertEqual(table.at["BBB", "Starter confidence"], "Medium")
+            return weekly.weekly_table(pd.DataFrame([game]), starts, injuries, depth, self.rates, market).set_index("Team")
+
+    def test_listed_incumbent_gets_injury_based_chance_and_estimates(self):
+        starts = synthetic_starts(seasons=(2021, 2022))
+        injuries = pd.DataFrame([dict(season=2022, week=7, team="AAA", gsis_id="qb-AAA",
+                                      report_status="Questionable", practice_status="Limited")])
+        game = self.game(away_qb_id="qb-AAA", away_qb_name="QB AAA", home_qb_id="backup", home_qb_name="Backup")
+        table = self.table(game, starts, injuries)
+        self.assertEqual(table.at["AAA", "Injury report"], "Questionable")
+        self.assertAlmostEqual(table.at["AAA", "Chance of starting"], 0.57)
+        self.assertEqual(table.at["BBB", "Injury report"], "Not listed")
+        self.assertTrue(pd.isna(table.at["BBB", "Chance of starting"]))
         self.assertEqual(table.at["AAA", "Expected margin"], -3.0)
         self.assertAlmostEqual(table.at["AAA", "Fair odds (decimal)"], 1 / table.at["AAA", "P(1+ INT)"])
 
-    def test_unlisted_team_falls_back_to_last_starter(self):
+    def test_no_report_yet_uses_not_listed_rate(self):
         starts = synthetic_starts(seasons=(2022,))
-        game = dict(season=2022, week=7, gameday="2022-10-23", gametime="13:00", away_team="CCC", home_team="DDD",
-                    Status="Upcoming")
-        with patch.object(weekly, "MIN_HISTORY", 8):
-            table = weekly.weekly_table(pd.DataFrame([game]), starts).set_index("Team")
+        table = self.table(self.game(away_team="CCC", home_team="DDD"), starts, injuries=pd.DataFrame(
+            columns=["season", "week", "team", "gsis_id", "report_status", "practice_status"]))
         self.assertEqual(table.at["CCC", "QB"], "QB CCC")
-        self.assertEqual(table.at["CCC", "Starter confidence"], "Low")
+        self.assertEqual(table.at["CCC", "Injury report"], "No report yet")
+        self.assertAlmostEqual(table.at["CCC", "Chance of starting"], 0.94)
+
+    def test_ruled_out_incumbent_is_replaced_from_depth_chart(self):
+        starts = synthetic_starts(seasons=(2022,))
+        injuries = pd.DataFrame([dict(season=2022, week=7, team="CCC", gsis_id="qb-CCC", report_status="Out",
+                                      practice_status="Did Not Participate In Practice")])
+        depth = pd.DataFrame([dict(team="CCC", gsis_id="qb-CCC", player_name="QB CCC", pos_rank=1),
+                              dict(team="CCC", gsis_id="backup-CCC", player_name="Backup CCC", pos_rank=2)])
+        table = self.table(self.game(away_team="CCC", home_team="DDD"), starts, injuries, depth)
+        self.assertEqual(table.at["CCC", "QB"], "Backup CCC")
+        self.assertAlmostEqual(table.at["CCC", "Chance of starting"], 0.99)
+        self.assertIn("QB CCC is Out", table.at["CCC", "Starter evidence"])
+
+    def test_market_columns_join_on_game_and_player(self):
+        starts = synthetic_starts(seasons=(2022,))
+        market = pd.DataFrame([dict(game_id="g7", player_id="qb-CCC", Books=2, **{"Market P(1+ INT)": 0.45})])
+        table = self.table(self.game(away_team="CCC", home_team="DDD"), starts, market=market)
+        self.assertAlmostEqual(table.at["CCC", "Market P(1+ INT)"], 0.45)
+        self.assertTrue(pd.isna(table.at["DDD", "Market P(1+ INT)"]))
 
 
 if __name__ == "__main__":

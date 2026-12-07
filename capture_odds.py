@@ -1,0 +1,55 @@
+"""Append current QB interception prop prices to data/odds/interception_odds.csv.
+
+Needs the environment variable ODDS_API_KEY (free key from https://the-odds-api.com).
+Each game with props costs one credit of the free plan's 500 per month.
+"""
+
+import os
+import sys
+from datetime import datetime, timezone
+
+import pandas as pd
+
+from data import load_depth_chart, load_player_stats, read_schedule
+from odds import ODDS_FILE, capture, load_odds
+
+
+def roster(season):
+    pieces = []
+    try:
+        depth = load_depth_chart(season)
+        pieces.append(depth.rename(columns={"gsis_id": "player_id"})[["player_id", "player_name", "team"]])
+    except Exception as error:
+        print(f"Depth chart unavailable: {error}")
+    try:
+        stats = load_player_stats(season)[0]
+        pieces.append(stats.rename(columns={"player_display_name": "player_name"})[["player_id", "player_name", "team"]])
+    except Exception as error:
+        print(f"Player stats unavailable: {error}")
+    return pd.concat(pieces).drop_duplicates() if pieces else pd.DataFrame(columns=["player_id", "player_name", "team"])
+
+
+def main():
+    key = os.environ.get("ODDS_API_KEY")
+    if not key:
+        print("ODDS_API_KEY is not set; nothing captured.")
+        return 0
+    now = datetime.now(timezone.utc)
+    season = now.year if now.month >= 3 else now.year - 1
+    schedule = read_schedule()
+    rows, remaining = capture(key, schedule, roster(season), now=now)
+    print(f"Captured {len(rows)} quotes; {remaining} API credits left this month.")
+    if rows.empty:
+        return 0
+    unmatched = rows.loc[rows.player_id.isna() | rows.game_id.isna(), "player_name"].unique()
+    if len(unmatched):
+        print("Could not match: " + ", ".join(map(str, unmatched)))
+    ODDS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    combined = pd.concat([load_odds(), rows], ignore_index=True).drop_duplicates(
+        ["event_id", "sportsbook", "player_name", "point", "quoted_at_utc"], keep="last")
+    combined.to_csv(ODDS_FILE, index=False)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

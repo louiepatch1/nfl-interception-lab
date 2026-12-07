@@ -2,8 +2,10 @@ import streamlit as st
 import pandas as pd
 from datetime import datetime, timezone
 
-from data import fixture_status, load_player_stats, read_schedule, reconcile_appearances, starter_coverage
+from data import fixture_status, load_depth_chart, load_injuries, load_player_stats, read_schedule, reconcile_appearances, starter_coverage
 from model import HISTORY_START, add_game_context
+from odds import load_odds
+from starters import incumbent_outcomes, normalise_teams, start_rates
 from weekly import render_model_research, render_weekly, validated_predictions
 from research import baseline_calibration, chronological_baseline, paired_baseline_scores
 
@@ -87,11 +89,39 @@ def model_starts():
 with st.spinner("Loading quarterback history since 2018…"):
     starts = model_starts()
 predictions = validated_predictions(starts) if not starts.empty else pd.DataFrame()
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def injury_reports(last_season):
+    pieces = []
+    for season in range(HISTORY_START, last_season + 1):
+        try:
+            pieces.append(load_injuries(season))
+        except Exception:
+            continue
+    return normalise_teams(pd.concat(pieces, ignore_index=True)) if pieces else pd.DataFrame()
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def depth_chart(season):
+    try:
+        return load_depth_chart(season)
+    except Exception:
+        return pd.DataFrame()
+
+
+injuries = injury_reports(year)
+start_outcomes = incumbent_outcomes(starts, injuries) if not starts.empty and not injuries.empty else pd.DataFrame()
+rates = None
+if not start_outcomes.empty:
+    earlier = start_outcomes.loc[start_outcomes.season.lt(year)]
+    rates = start_rates(earlier if not earlier.empty else start_outcomes).set_index("Injury category")["Chance of starting"].to_dict()
+odds = load_odds()
 weekly, overview, qb, defence, fixtures, research = st.tabs(
     ["This week", "Overview", "QB explorer", "Defence explorer", "Fixture archive", "Research"]
 )
 with weekly:
-    render_weekly(schedule, schedule_fetched, starts, datetime.now(timezone.utc), predictions)
+    render_weekly(schedule, schedule_fetched, starts, datetime.now(timezone.utc), predictions, injuries, depth_chart(year), rates, odds)
 if d.empty:
     with fixtures:
         render_fixture_schedule(schedule, schedule_fetched, year)
@@ -283,7 +313,7 @@ with fixtures:
         else:
             st.info("No completed games in selected period.")
 with research:
-    render_model_research(starts, schedule, predictions)
+    render_model_research(starts, schedule, predictions, odds, start_outcomes)
     st.subheader("Data quality")
     st.caption("Starter status uses schedule QB identifiers where available. Unknown records are not inferred. Coverage is limited to appearances with at least one pass attempt.")
     st.dataframe(audit.groupby(["season","Starter status"],dropna=False).size().rename("Appearances").reset_index(),hide_index=True)
