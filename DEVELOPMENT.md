@@ -14,7 +14,7 @@
 
 ## Decision log
 
-- 7 December 2026. Issue #23: every `capture_odds.py` run that reaches The Odds API (normal and `--closing`) appends the time (UTC) and the credits left from the `x-requests-remaining` header to `data/odds/api_credits.csv`, even when no quotes are captured. The API key is never saved. The Research tab shows the newest line under "Model versus saved bookmaker odds" as "Odds API credits left this month: N of 500", with a yellow warning under 100 credits and "Credits not checked yet" when there is no file. Tested in `tests/test_api_credits.py`.
+- 7 December 2026. Issue #23: every `capture_odds.py` run that reaches The Odds API (normal and `--closing`) appends the time (UTC) and the credits left from the `x-requests-remaining` header to `data/odds/api_credits.csv`, even when no quotes are captured. The API key is never saved. The Research tab shows the newest line under "Model versus saved bookmaker odds" as "Odds API credits left this month: N of 500", with a yellow warning under 100 credits and "Credits not checked yet" when there is no file. Tested in `tests/test_api_credits.py`. After Codex review: if a later API request fails, `capture()` now passes the last balance the API reported on the error, and `capture_odds.py` saves it before failing. The capture workflows still skip their save-to-data-branch step when a run fails; changing that needs an edit in `.github/`, left for LP.
 - 7 December 2026. Issue #16: the This week tab now opens with a caption saying when the saved odds were last captured, using the newest `quoted_at_utc` in the saved odds (shown in UTC), or "No odds captured yet" when there are none. The helper lives in `weekly.py` so `odds.py` (high risk) is unchanged. Tested in `tests/test_odds_captured.py`.
 - 7 December 2026. First autopilot test (issue 13, PR 14): Codex reviews only when a PR is opened or on an `@codex review` comment, not on later pushes, and auto-merge cannot be switched on once a PR has nothing pending. Added `.github/workflows/codex-review-gate.yml`, a `codex-review` commit status that passes only when Codex's review summary covers the PR's latest commit with no open findings. With it required on `main`, auto-merge can be switched on when a PR opens and still waits for Codex.
 - 7 December 2026. Issue #13: the README now has a "How autopilot works" section explaining in nine plain sentences how a `ready` issue is built by Claude, reviewed by Codex, tested and merged, and how to pause it. `tests/test_readme.py` checks the section exists and has 5 to 10 sentences.
@@ -37,7 +37,7 @@
 
 ## Test results
 
-- 7 December 2026 (issue #23). Local Python 3.13: `python -m unittest discover -s tests -v` ran 61 tests, all OK.
+- 7 December 2026 (issue #23, after Codex fix). Local Python 3.13: `python -m unittest discover -s tests -v` ran 63 tests, all OK.
 - 7 December 2026 (issue #16). Local Python 3.13: `python -m unittest discover -s tests -v` ran 53 tests, all OK.
 - 7 December 2026 (issue #13). Local Python 3.13: `python -m unittest discover -s tests -v` ran 50 tests, all OK.
 - Initial GitHub Actions run [45304410819](https://github.com/louiepatch1/nfl-interception-lab/actions/runs/45304410819) installed dependencies and passed compilation and dependency checks. Unittest failed because Streamlit resolved the app path against the tests directory.

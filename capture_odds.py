@@ -43,11 +43,16 @@ def main():
     season = now.year if now.month >= 3 else now.year - 1
     schedule = read_schedule()
     closing = "--closing" in sys.argv[1:]
-    if closing:
-        rows, remaining = capture(key, schedule, roster(season), now=now, within=CLOSING_WINDOW,
-                                  skip_events=closing_captured(load_odds()))
-    else:
-        rows, remaining = capture(key, schedule, roster(season), now=now)
+    try:
+        if closing:
+            rows, remaining = capture(key, schedule, roster(season), now=now, within=CLOSING_WINDOW,
+                                      skip_events=closing_captured(load_odds()))
+        else:
+            rows, remaining = capture(key, schedule, roster(season), now=now)
+    except Exception as error:
+        if getattr(error, "credits_remaining", None) is not None:
+            save_credits(error.credits_remaining, now)  # a failed run still records the balance it saw
+        raise
     save_credits(remaining, now)
     print(f"Captured {len(rows)} {'closing ' if closing else ''}quotes; {remaining} API credits left this month.")
     if rows.empty:

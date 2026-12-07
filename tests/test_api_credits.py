@@ -9,7 +9,7 @@ import pandas as pd
 
 import capture_odds
 import weekly
-from odds import COLUMNS, load_credits, save_credits
+from odds import COLUMNS, capture, load_credits, save_credits
 from weekly import credits_status, render_credits
 
 SECRET = "fake-secret-key-123"
@@ -55,6 +55,50 @@ class CaptureRunTests(unittest.TestCase):
             saved = load_credits(path)
         self.assertEqual(saved.credits_remaining.tolist(), [123, 123])
         self.assertTrue(pd.to_datetime(saved.checked_at_utc, utc=True).notna().all())
+        self.assertNotIn(SECRET, text)
+
+    def test_capture_reports_last_balance_when_a_later_request_fails(self):
+        class Reply:
+            def __init__(self, body, remaining, ok=True):
+                self.body, self.status_code, self.headers, self.ok = body, 200 if ok else 500, \
+                    {"x-requests-remaining": remaining}, ok
+
+            def json(self):
+                return self.body
+
+            def raise_for_status(self):
+                if not self.ok:
+                    raise RuntimeError("HTTP 500")
+
+        events = [dict(id=name, commence_time="2026-12-13T18:00:00Z") for name in ("first", "second")]
+
+        def get(url, params, timeout):
+            if url.endswith("/events"):
+                return Reply(events, "300")
+            if "/first/" in url:
+                return Reply(dict(events[0], bookmakers=[]), "299")
+            raise TimeoutError("timed out")
+
+        with self.assertRaises(TimeoutError) as raised:
+            capture(SECRET, pd.DataFrame(), pd.DataFrame(columns=["player_id", "player_name", "team"]), now=datetime(2026, 12, 10, 19, tzinfo=timezone.utc), get=get)
+        self.assertEqual(raised.exception.credits_remaining, "299")
+
+    def test_failed_run_still_saves_the_balance_it_saw(self):
+        failure = TimeoutError("timed out")
+        failure.credits_remaining = "299"
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "api_credits.csv"
+            with patch.dict(os.environ, {"ODDS_API_KEY": SECRET}), \
+                    patch.object(capture_odds.sys, "argv", ["capture_odds.py"]), \
+                    patch.object(capture_odds, "capture", side_effect=failure), \
+                    patch.object(capture_odds, "read_schedule", return_value=pd.DataFrame()), \
+                    patch.object(capture_odds, "roster", return_value=pd.DataFrame()), \
+                    patch.object(capture_odds, "save_credits", side_effect=lambda r, now: save_credits(r, now, path=path)):
+                with self.assertRaises(TimeoutError):
+                    capture_odds.main()
+            saved = load_credits(path)
+            text = path.read_text()
+        self.assertEqual(saved.credits_remaining.tolist(), [299])
         self.assertNotIn(SECRET, text)
 
     def test_no_key_means_no_api_call_and_no_line(self):

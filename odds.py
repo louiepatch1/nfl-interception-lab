@@ -109,20 +109,24 @@ def capture(api_key, schedule, roster, now=None, days_ahead=4, get=None, within=
     horizon = within if within is not None else timedelta(days=days_ahead)
     captured_at = now.strftime("%Y-%m-%dT%H:%M:%SZ")
     events = get(f"{API}/events", params={"apiKey": api_key}, timeout=30)
-    events.raise_for_status()
     rows, remaining = [], events.headers.get("x-requests-remaining")
-    for event in events.json():
-        start = pd.Timestamp(event["commence_time"])
-        if not (now < start <= now + horizon) or event["id"] in set(skip_events):
-            continue
-        response = get(f"{API}/events/{event['id']}/odds", timeout=30, params={
-            "apiKey": api_key, "regions": "us", "markets": MARKET, "oddsFormat": "decimal", "dateFormat": "iso",
-        })
-        if response.status_code == 404:
-            continue
-        response.raise_for_status()
-        remaining = response.headers.get("x-requests-remaining", remaining)
-        rows += parse_event(response.json(), schedule, roster, captured_at)
+    try:
+        events.raise_for_status()
+        for event in events.json():
+            start = pd.Timestamp(event["commence_time"])
+            if not (now < start <= now + horizon) or event["id"] in set(skip_events):
+                continue
+            response = get(f"{API}/events/{event['id']}/odds", timeout=30, params={
+                "apiKey": api_key, "regions": "us", "markets": MARKET, "oddsFormat": "decimal", "dateFormat": "iso",
+            })
+            remaining = response.headers.get("x-requests-remaining", remaining)
+            if response.status_code == 404:
+                continue
+            response.raise_for_status()
+            rows += parse_event(response.json(), schedule, roster, captured_at)
+    except Exception as error:
+        error.credits_remaining = remaining  # so the caller can still record the last balance the API reported
+        raise
     return pd.DataFrame(rows, columns=COLUMNS), remaining
 
 
