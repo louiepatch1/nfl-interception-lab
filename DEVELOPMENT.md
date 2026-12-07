@@ -14,6 +14,7 @@
 
 ## Decision log
 
+- 7 December 2026. First autopilot test (issue 13, PR 14): Codex reviews only when a PR is opened or on an `@codex review` comment, not on later pushes, and auto-merge cannot be switched on once a PR has nothing pending. Added `.github/workflows/codex-review-gate.yml`, a `codex-review` commit status that passes only when Codex's review summary covers the PR's latest commit with no open findings. With it required on `main`, auto-merge can be switched on when a PR opens and still waits for Codex.
 - 7 December 2026. Issue #13: the README now has a "How autopilot works" section explaining in nine plain sentences how a `ready` issue is built by Claude, reviewed by Codex, tested and merged, and how to pause it. `tests/test_readme.py` checks the section exists and has 5 to 10 sentences.
 
 - 7 December 2026. LP chose to save captured forecasts and odds to a separate `data` branch so `main` can be protected for the AI development loop. The capture workflows read and write `data/` on that branch; the app reads it from raw.githubusercontent.com with a 15-minute cache and falls back to the copies in `main`. The files in `main` stop updating from this point.

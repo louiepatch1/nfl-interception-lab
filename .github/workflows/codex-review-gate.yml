@@ -1,0 +1,50 @@
+# Sets the "codex-review" status on a pull request's latest commit.
+# It passes only when Codex's review summary on the PR covers that exact commit,
+# the review is complete and no finding is unresolved. Any new push resets it to
+# pending until Codex reviews again. Required by the "Protect main" ruleset.
+# No AI runs here and it checks out no pull request code.
+name: Codex review gate
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  issue_comment:
+    types: [created, edited]
+
+permissions:
+  statuses: write
+  pull-requests: read
+  issues: read
+
+jobs:
+  gate:
+    if: >-
+      github.event_name == 'pull_request' ||
+      (github.event.issue.pull_request && github.event.comment.user.login == 'chatgpt-codex-connector[bot]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: codex-review-gate-${{ github.event.pull_request.number || github.event.issue.number }}
+      cancel-in-progress: false
+    steps:
+      - name: Set the codex-review status
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number || github.event.issue.number }}
+        run: |
+          head=$(gh api "repos/$REPO/pulls/$PR" --jq .head.sha)
+          state=$(gh api "repos/$REPO/issues/$PR/comments?per_page=100" --jq '[.[] | select(.user.login == "chatgpt-codex-connector[bot]") | .body | capture("codex-review-state:v1 (?<j>\\{.*\\}) -->") | .j] | last // empty')
+          if [ -z "$state" ]; then state='{}'; fi
+          sha=$(echo "$state" | jq -r '.code_review.commit_sha // empty')
+          status=$(echo "$state" | jq -r '.code_review.status // empty')
+          open=$(echo "$state" | jq -r '.code_review.has_unresolved_findings | tostring')
+          if [ "$sha" = "$head" ] && [ "$status" = "completed" ] && [ "$open" = "false" ]; then
+            result=success; note="Codex reviewed this commit with no open findings"
+          elif [ "$sha" = "$head" ] && [ "$status" = "completed" ]; then
+            result=failure; note="Codex has open findings on this commit"
+          else
+            result=pending; note="Waiting for Codex to review the latest commit"
+          fi
+          echo "head=$head codex_commit=$sha status=$status unresolved=$open -> $result"
+          gh api "repos/$REPO/statuses/$head" -f state="$result" -f context=codex-review -f description="$note" --silent
