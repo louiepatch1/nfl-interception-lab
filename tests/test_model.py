@@ -55,6 +55,36 @@ class ModelTests(unittest.TestCase):
         league = history.interceptions.sum() / history.attempts.sum()
         self.assertAlmostEqual(result["QB INT per attempt"].iloc[0], league)
 
+    def why_targets(self):
+        base = dict(opponent_team="BBB", total_line=44.0)
+        return pd.DataFrame([dict(base, player_id="qb-AAA", team_margin=7.0),
+                             dict(base, player_id="qb-CCC", team_margin=-7.0),
+                             dict(base, player_id="qb-DDD", team_margin=0.0, total_line=54.0),
+                             dict(base, player_id="new", team_margin=np.nan)])
+
+    def test_probabilities_unchanged_by_breakdown_columns(self):
+        # Reference values produced by model.predict before the "Why this number?" columns were added (issue #24).
+        result = predict(synthetic_starts(), self.why_targets(), 2022, CONFIG)
+        np.testing.assert_allclose(result.Probability,
+                                   [0.6300816702276663, 0.668536188583928, 0.5697621645369202, 0.6027954142751061],
+                                   rtol=0, atol=1e-15)
+
+    def test_breakdown_pieces_multiply_back_to_expected_interceptions(self):
+        history = synthetic_starts()
+        result = predict(history, self.why_targets(), 2022, CONFIG)
+        product = (result["QB INT per attempt"] * result["Defence factor"] * result["Expected attempts"]
+                   * result["Game-script factor"])
+        np.testing.assert_allclose(product, result["Expected INTs"], rtol=1e-12)
+        np.testing.assert_allclose(1 - np.exp(-result["Expected INTs"]), result.Probability, rtol=1e-12)
+        shrunk = ((result["QB weighted INTs"] + result["Shrinkage attempts"] * result["League INT per attempt"])
+                  / (result["QB weighted attempts"] + result["Shrinkage attempts"]))
+        np.testing.assert_allclose(shrunk, result["QB INT per attempt"], rtol=1e-12)
+        aaa = history.player_id.eq("qb-AAA")
+        self.assertEqual(result["QB INTs in history"].iloc[0], history.interceptions[aaa].sum())
+        self.assertEqual(result["QB attempts in history"].iloc[0], history.attempts[aaa].sum())
+        self.assertTrue(np.isnan(result["QB raw INT per attempt"].iloc[3]))
+        self.assertEqual(result["QB attempts in history"].iloc[3], 0)
+
     def test_fair_odds_are_reciprocal_probability(self):
         np.testing.assert_allclose(fair_decimal_odds([0.5, 0.25]), [2.0, 4.0])
 
@@ -127,6 +157,30 @@ class WeeklyTableTests(unittest.TestCase):
         self.assertAlmostEqual(table.at["CCC", "Market fair odds"], 1 / 0.45)
         self.assertEqual(table.at["CCC", "Value check"], "Value: over 0.5 at 5.00")
         self.assertIsNone(table.at["DDD", "Value check"])
+
+    def test_why_this_number_rebuilds_the_table_probability(self):
+        starts = synthetic_starts(seasons=(2021, 2022))
+        game = self.game(away_qb_id="qb-AAA", away_qb_name="QB AAA", home_qb_id="qb-BBB", home_qb_name="QB BBB")
+        table = self.table(game, starts)
+        row = table.loc["AAA"].copy()
+        steps = weekly.why_this_number(row)
+        self.assertEqual(len(steps), 6)
+        self.assertIn("underdog", steps[3])
+        rate, defence, attempts, script = (row["why: QB INT per attempt"], row["why: Defence factor"],
+                                           row["why: Expected attempts"], row["why: Game-script factor"])
+        # Multiplying the pieces as shown (to display rounding) gives the probability in the table.
+        shown = round(100 * rate, 3) / 100 * round(defence, 3) * round(attempts, 1) * round(script, 3)
+        self.assertAlmostEqual(1 - np.exp(-shown), row["P(1+ INT)"], places=3)
+        self.assertIn(f"{row['P(1+ INT)']:.1%}", steps[5])
+
+    def test_why_this_number_without_estimate_gives_no_steps(self):
+        starts = synthetic_starts(seasons=(2022,))
+        with patch.object(weekly, "MIN_HISTORY", 10_000):
+            table = weekly.weekly_table(pd.DataFrame([self.game()]), starts, rates=self.rates)
+        self.assertIsNone(weekly.why_this_number(table.iloc[0]))
+        unknown = table.iloc[0].copy()
+        unknown["P(1+ INT)"] = float("nan")
+        self.assertIsNone(weekly.why_this_number(unknown))
 
 
 if __name__ == "__main__":

@@ -13,6 +13,53 @@ from paper import (VALUE_THRESHOLD, blend_weight, first_forecasts, forecast_scor
 from model import CONFIG, MIN_HISTORY, calibration, fair_decimal_odds, log_loss, predict, replay, scorecard
 
 PERCENT = st.column_config.NumberColumn(format="percent")
+WHY_COLUMNS = ["QB INTs in history", "QB attempts in history", "QB weighted INTs", "QB weighted attempts",
+               "QB raw INT per attempt", "League INT per attempt", "Shrinkage attempts", "QB INT per attempt",
+               "Defence factor", "Game-script factor", "Expected attempts", "Expected INTs"]
+
+
+def why_this_number(row):
+    """Plain-English steps showing how one QB's P(1+ INT) was built, or None if there is no estimate."""
+    if pd.isna(row.get("P(1+ INT)")) or pd.isna(row.get("why: Expected INTs")):
+        return None
+    why = {key: row[f"why: {key}"] for key in WHY_COLUMNS}
+    raw = why["QB raw INT per attempt"]
+    raw_text = "no attempts yet, so no rate of his own" if pd.isna(raw) else f"{100 * raw:.3f} per 100 attempts"
+    margin = row.get("Expected margin")
+    margin_text = "no betting line, so treated as an even game" if pd.isna(margin) else (
+        f"expected margin {margin:+.1f} points ({'underdog' if margin < 0 else 'favourite' if margin > 0 else 'even game'})")
+    rate, defence, attempts, script = (why["QB INT per attempt"], why["Defence factor"],
+                                       why["Expected attempts"], why["Game-script factor"])
+    return [
+        f"**1. His history:** {why['QB INTs in history']:.0f} interceptions on {why['QB attempts in history']:,.0f} "
+        f"pass attempts in the starts used. Older seasons count for less, so the model sees "
+        f"{why['QB weighted INTs']:.1f} interceptions on {why['QB weighted attempts']:,.0f} weighted attempts.",
+        f"**2. His rate:** raw {raw_text}; league {100 * why['League INT per attempt']:.3f} per 100; after pulling "
+        f"toward the league average {100 * rate:.3f} per 100. It is pulled in as if he had thrown "
+        f"{why['Shrinkage attempts']:,.0f} extra attempts at the league rate, because interceptions are rare and a "
+        "few hundred attempts cannot separate skill from luck.",
+        f"**3. Defence factor:** {defence:.3f} for {row.get('Opponent', 'the opponent')} "
+        "(above 1 = this defence intercepts more than average).",
+        f"**4. Game-script factor:** {script:.3f} — {margin_text}. Underdogs tend to throw more and take more risks.",
+        f"**5. Expected pass attempts:** {attempts:.1f}.",
+        f"**6. Put together:** expected interceptions = {100 * rate:.3f}/100 × {defence:.3f} × {attempts:.1f} × "
+        f"{script:.3f} = {why['Expected INTs']:.3f}. P(1+ INT) = 1 − e^(−{why['Expected INTs']:.3f}) = "
+        f"{row['P(1+ INT)']:.1%}.",
+    ]
+
+
+def render_why(table):
+    """QB picker and a "Why this number?" expander for the This week table."""
+    if table.empty or "QB" not in table:
+        return
+    labels = {i: f"{row.QB} ({row.Team} v {row.Opponent})" for i, row in table.iterrows()}
+    choice = st.selectbox("Explain a QB's number", list(labels), format_func=labels.get, key="why_qb")
+    with st.expander("Why this number?"):
+        steps = why_this_number(table.loc[choice])
+        if steps is None:
+            st.info("No estimate for this QB: there is no named starter or not enough earlier history to build one.")
+        else:
+            st.markdown("\n\n".join(steps))
 
 
 @st.cache_data(show_spinner="Replaying the model week by week…", ttl=3600)
@@ -116,6 +163,7 @@ def weekly_table(games, starts, injuries=None, depth=None, rates=None, market=No
                     "QB INT per 100 attempts": 100 * estimate["QB INT per attempt"],
                     "Defence factor": estimate["Defence factor"],
                     "P(1+ INT)": estimate.Probability,
+                    **{f"why: {key}": estimate[key] for key in WHY_COLUMNS},
                 })
             rows.append(row)
     table = pd.DataFrame(rows)
@@ -192,6 +240,7 @@ def render_weekly(schedule, fetched, starts, now, predictions=None, injuries=Non
         "QB INT per 100 attempts": st.column_config.NumberColumn(format="%.2f", help="QB's rate, heavily pulled toward the league rate."),
         "Defence factor": st.column_config.NumberColumn(format="%.2f", help="Above 1 means this defence intercepts more often than average."),
     })
+    render_why(table)
     st.caption(
         "Chance of starting: how often a team's previous starter with the same injury designation started, 2018 onward. "
         "Injury reports come out Wednesday to Friday, so early in the week the column assumes no designation. "
