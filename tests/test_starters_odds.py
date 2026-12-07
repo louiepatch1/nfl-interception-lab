@@ -95,3 +95,16 @@ class OddsTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RosterTests(unittest.TestCase):
+    def test_roster_handles_feed_with_both_name_columns(self):
+        from unittest.mock import patch
+        import capture_odds
+        depth = pd.DataFrame([dict(team="TB", gsis_id="00-1", player_name="Baker Mayfield", pos_rank=1, dt=None)])
+        stats = pd.DataFrame([dict(player_id="00-1", player_name="B.Mayfield", player_display_name="Baker Mayfield", team="TB")])
+        with patch.object(capture_odds, "load_depth_chart", return_value=depth), \
+                patch.object(capture_odds, "load_player_stats", return_value=(stats, None)):
+            roster = capture_odds.roster(2026)
+        self.assertEqual(list(roster.columns), ["player_id", "player_name", "team"])
+        self.assertEqual(len(roster), 1)
