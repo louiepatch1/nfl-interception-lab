@@ -1,7 +1,8 @@
 """Append current QB interception prop prices to data/odds/interception_odds.csv.
 
 Needs the environment variable ODDS_API_KEY (free key from https://the-odds-api.com).
-Each game with props costs one credit of the free plan's 500 per month.
+Each game with props costs one credit of the free plan's 500 per month. Every run that reaches the
+API appends the time and the credits left to data/odds/api_credits.csv (never the API key).
 
     python capture_odds.py            # every game in the next four days
     python capture_odds.py --closing  # closing prices: only games starting within the next hour,
@@ -11,11 +12,12 @@ Each game with props costs one credit of the free plan's 500 per month.
 import os
 import sys
 from datetime import datetime, timezone
+from pathlib import Path
 
 import pandas as pd
 
 from data import load_depth_chart, load_player_stats, read_schedule
-from odds import CLOSING_WINDOW, ODDS_FILE, capture, closing_captured, load_odds, repair_game_ids
+from odds import CLOSING_WINDOW, CREDITS_FILE, ODDS_FILE, capture, closing_captured, load_odds, repair_game_ids
 
 
 def roster(season):
@@ -33,6 +35,15 @@ def roster(season):
     return pd.concat(pieces).drop_duplicates() if pieces else pd.DataFrame(columns=["player_id", "player_name", "team"])
 
 
+def record_credits(remaining, now, path=None):
+    """Append one line with the run time (UTC) and the credits left. Only these two values are saved."""
+    path = Path(path or CREDITS_FILE)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    line = pd.DataFrame({"checked_at_utc": [now.strftime("%Y-%m-%dT%H:%M:%SZ")],
+                         "credits_remaining": [pd.to_numeric(remaining, errors="coerce")]})
+    line.to_csv(path, mode="a", header=not path.exists() or path.stat().st_size == 0, index=False)
+
+
 def main():
     key = os.environ.get("ODDS_API_KEY")
     if not key:
@@ -47,6 +58,7 @@ def main():
                                   skip_events=closing_captured(load_odds()))
     else:
         rows, remaining = capture(key, schedule, roster(season), now=now)
+    record_credits(remaining, now)
     print(f"Captured {len(rows)} {'closing ' if closing else ''}quotes; {remaining} API credits left this month.")
     if rows.empty:
         return 0

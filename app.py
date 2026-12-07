@@ -6,7 +6,7 @@ from data import fixture_status, load_depth_chart, load_injuries, load_player_st
 from model import HISTORY_START, add_game_context
 from odds import load_odds
 from starters import incumbent_outcomes, normalise_teams, start_rates
-from weekly import render_model_research, render_weekly, validated_predictions
+from weekly import load_credits, render_model_research, render_weekly, validated_predictions
 from research import baseline_calibration, chronological_baseline, paired_baseline_scores
 
 st.set_page_config(page_title="NFL Interception Lab", layout="wide")
@@ -314,7 +314,8 @@ with fixtures:
         else:
             st.info("No completed games in selected period.")
 with research:
-    render_model_research(starts, schedule, predictions, odds, start_outcomes, all_appearances)
+    credits = st.cache_data(ttl=900, show_spinner=False)(load_credits)()
+    render_model_research(starts, schedule, predictions, odds, start_outcomes, all_appearances, credits)
     st.subheader("Data quality")
     st.caption("Starter status uses schedule QB identifiers where available. Unknown records are not inferred. Coverage is limited to appearances with at least one pass attempt.")
     st.dataframe(audit.groupby(["season","Starter status"],dropna=False).size().rename("Appearances").reset_index(),hide_index=True)

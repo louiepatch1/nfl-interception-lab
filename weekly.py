@@ -6,7 +6,8 @@ import streamlit as st
 from data import fixture_status
 from starters import injury_category, start_rates, validate_start_rates
 from matchup import evaluate_matchups, market_comparison
-from odds import kickoff_times, market_view
+from datastore import read_saved_csv
+from odds import CREDITS_FILE, kickoff_times, market_view
 from paper import (VALUE_THRESHOLD, blend_weight, first_forecasts, forecast_scores, latest_forecasts, load_ledger,
                    movement_summary, paper_bets, paper_summary, price_movement,
                    settle, value_check)
@@ -140,6 +141,38 @@ def odds_captured_line(odds):
     if pd.isna(newest):
         return "No odds captured yet"
     return f"Odds last captured: {newest:%Y-%m-%d %H:%M} UTC"
+
+
+FREE_CREDITS = 500  # The Odds API free plan: credits per month
+LOW_CREDITS = 100  # warn below this many credits left
+
+
+def load_credits(path=CREDITS_FILE):
+    """Saved credit checks from capture_odds.py (data branch first, see datastore.py), or None if there are none."""
+    return read_saved_csv("data/odds/api_credits.csv", path)
+
+
+def credits_status(credits):
+    """(level, message) for the newest saved credit check. level is "info" or "warning"."""
+    if credits is None or credits.empty or not {"checked_at_utc", "credits_remaining"} <= set(credits.columns):
+        return "info", "Credits not checked yet"
+    checked = pd.to_datetime(credits.checked_at_utc, utc=True, errors="coerce")
+    left = pd.to_numeric(credits.credits_remaining, errors="coerce")
+    valid = checked.notna() & left.notna()
+    if not valid.any():
+        return "info", "Credits not checked yet"
+    newest = checked[valid].idxmax()
+    remaining, when = int(left[newest]), checked[newest]
+    message = f"Odds API credits left this month: {remaining} of {FREE_CREDITS} (checked {when:%Y-%m-%d %H:%M} UTC)"
+    if remaining < LOW_CREDITS:
+        return "warning", (message + ". The free credits are running low, so odds captures may stop before the "
+                           "month resets.")
+    return "info", message
+
+
+def render_odds_credits(credits):
+    level, message = credits_status(credits)
+    (st.warning if level == "warning" else st.caption)(message)
 
 
 def render_weekly(schedule, fetched, starts, now, predictions=None, injuries=None, depth=None, rates=None, odds=None):
@@ -317,7 +350,8 @@ def render_prospective_record(schedule, odds, appearances):
     })
 
 
-def render_model_research(starts, schedule, predictions=None, odds=None, start_outcomes=None, appearances=None):
+def render_model_research(starts, schedule, predictions=None, odds=None, start_outcomes=None, appearances=None,
+                          credits=None):
     st.subheader("Attempts model: how well it has forecast")
     if predictions is None:
         predictions = validated_predictions(starts) if not starts.empty else pd.DataFrame()
@@ -374,6 +408,7 @@ def render_model_research(starts, schedule, predictions=None, odds=None, start_o
             st.caption("Brier score for predicting whether the incumbent starts; lower is better.")
 
     st.subheader("Model versus saved bookmaker odds")
+    render_odds_credits(credits)
     saved = pd.DataFrame() if odds is None else odds.loc[pd.to_numeric(odds.point, errors="coerce").eq(0.5)].dropna(subset=["game_id", "player_id"])
     if saved.empty or schedule is None:
         st.info("No saved interception odds yet. Once the weekly odds capture runs, finished games are scored here automatically.")

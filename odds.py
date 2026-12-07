@@ -15,6 +15,7 @@ import pandas as pd
 from datastore import read_saved_csv
 
 ODDS_FILE = Path(__file__).resolve().parent / "data" / "odds" / "interception_odds.csv"
+CREDITS_FILE = ODDS_FILE.parent / "api_credits.csv"  # one line per capture run: time and free API credits left
 API = "https://api.the-odds-api.com/v4/sports/americanfootball_nfl"
 MARKET = "player_pass_interceptions"
 CLOSING_WINDOW = timedelta(minutes=60)  # the closing snapshot is taken within this time before kickoff
