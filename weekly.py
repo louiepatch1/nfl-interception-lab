@@ -12,7 +12,25 @@ from paper import (VALUE_THRESHOLD, blend_weight, first_forecasts, forecast_scor
                    settle, value_check)
 from model import CONFIG, MIN_HISTORY, calibration, fair_decimal_odds, log_loss, predict, replay, scorecard
 
-PERCENT = st.column_config.NumberColumn(format="percent")
+PERCENT_FORMAT = "%.1f%%"
+PERCENT = st.column_config.NumberColumn(format=PERCENT_FORMAT)
+
+
+def percent_column(help=None):
+    """Column config that shows a percentage to one decimal place, e.g. 93.9%."""
+    return st.column_config.NumberColumn(format=PERCENT_FORMAT, help=help)
+
+
+def as_percent(frame, columns):
+    """Display copy with 0-1 shares scaled to percentage points for the one-decimal format.
+
+    Only the copy shown on screen changes: the original frame is untouched and nothing is rounded.
+    """
+    shown = frame.copy()
+    for column in columns:
+        if column in shown:
+            shown[column] = shown[column] * 100
+    return shown
 
 
 @st.cache_data(show_spinner="Replaying the model week by week…", ttl=3600)
@@ -178,15 +196,16 @@ def render_weekly(schedule, fetched, starts, now, predictions=None, injuries=Non
                          "Market P(1+ INT)", "Injury report", "Chance of starting", "Books",
                          "Expected attempts", "Expected margin", "Game total", "QB INT per 100 attempts",
                          "Defence factor", "QB starts", "Starter evidence", "Status", "Actual starter", "Actual INTs"] if c in table]
-    st.dataframe(table[shown], hide_index=True, width="stretch", column_config={
+    percent_cols = ["P(1+ INT)", "Chance of starting", "Market P(1+ INT)", "Model expected return"]
+    st.dataframe(as_percent(table[shown], percent_cols), hide_index=True, width="stretch", column_config={
         "P(1+ INT)": PERCENT, "Chance of starting": PERCENT,
-        "Market P(1+ INT)": st.column_config.NumberColumn(format="percent", help="Median across US sportsbooks of the over-0.5 price with the bookmaker margin removed, from the latest saved quote before kickoff."),
+        "Market P(1+ INT)": percent_column(help="Median across US sportsbooks of the over-0.5 price with the bookmaker margin removed, from the latest saved quote before kickoff."),
         "Fair odds (decimal)": st.column_config.NumberColumn(format="%.2f", help="The model's fair price for over 0.5: 1 ÷ P(1+ INT)."),
         "Market fair odds": st.column_config.NumberColumn(format="%.2f", help="The bookmakers' price with their margin removed: 1 ÷ Market P(1+ INT)."),
         "Best over price": st.column_config.NumberColumn(format="%.2f", help="Highest decimal price for over 0.5 interceptions among saved US sportsbook quotes, margin included."),
         "Best under price": st.column_config.NumberColumn(format="%.2f", help="Highest decimal price for under 0.5 interceptions among saved US sportsbook quotes, margin included."),
         "Value check": st.column_config.TextColumn(help=f"Value when the model expects at least {VALUE_THRESHOLD:.0%} return per £1 at the best available price on that side."),
-        "Model expected return": st.column_config.NumberColumn(format="percent", help="If the model were exactly right: model probability × best price − 1, for the better side."),
+        "Model expected return": percent_column(help="If the model were exactly right: model probability × best price − 1, for the better side."),
         "Expected attempts": st.column_config.NumberColumn(format="%.1f"),
         "Expected margin": st.column_config.NumberColumn(format="%+.1f", help="Points the team is expected to win by (negative = underdog), from the schedule's betting line."),
         "QB INT per 100 attempts": st.column_config.NumberColumn(format="%.2f", help="QB's rate, heavily pulled toward the league rate."),
@@ -262,9 +281,9 @@ def render_leg_scorecard(ledger, kickoffs, settled, market, odds):
         "are the earliest sign of a real edge, well before profit and loss means anything."
     )
     with st.expander("Every QB-game"):
-        st.dataframe(moves.drop(columns=["season", "game_id", "player_id"]), hide_index=True, column_config={
-            c: st.column_config.NumberColumn(format="percent") for c in
-            ["Model P", "Opening market P", "Closing market P", "Move towards model", "Closing line value"]})
+        move_cols = ["Model P", "Opening market P", "Closing market P", "Move towards model", "Closing line value"]
+        st.dataframe(as_percent(moves.drop(columns=["season", "game_id", "player_id"]), move_cols), hide_index=True,
+                     column_config={c: PERCENT for c in move_cols})
 
 
 def render_prospective_record(schedule, odds, appearances):
@@ -310,9 +329,9 @@ def render_prospective_record(schedule, odds, appearances):
             "(resampling whole weeks). A positive figure over a few weeks is not evidence of a lasting edge. "
             f"{summary['Pending']} pending, {summary['Voids']} void."
         )
-    st.dataframe(bets.drop(columns=["season", "week"]), hide_index=True, column_config={
+    st.dataframe(as_percent(bets.drop(columns=["season", "week"]), ["Model expected return"]), hide_index=True, column_config={
         "Price": st.column_config.NumberColumn(format="%.2f"),
-        "Model expected return": st.column_config.NumberColumn(format="percent"),
+        "Model expected return": PERCENT,
         "Profit": st.column_config.NumberColumn(format="£%+.2f"),
     })
 
@@ -348,7 +367,8 @@ def render_model_research(starts, schedule, predictions=None, odds=None, start_o
                                              if p in set(scored.Period)], horizontal=True)
     sample = scored.loc[scored.Period.eq(period)]
     table = calibration(sample.one_plus, sample["Attempts model"])
-    st.dataframe(table, hide_index=True, column_config={"Forecast": PERCENT, "Observed": PERCENT})
+    st.dataframe(as_percent(table, ["Forecast", "Observed"]), hide_index=True,
+                 column_config={"Forecast": PERCENT, "Observed": PERCENT})
     st.line_chart(table.set_index("Forecast band")[["Forecast", "Observed"]] * 100)
     st.caption("Well calibrated forecasts have Observed close to Forecast in every band. Small bands are noisy.")
     by_season = pd.DataFrame({c: scored.assign(_l=log_loss(scored.one_plus, scored[c])).groupby("season")._l.mean()
@@ -363,7 +383,8 @@ def render_model_research(starts, schedule, predictions=None, odds=None, start_o
     if start_outcomes is not None and not start_outcomes.empty:
         st.subheader("Chance of starting from injury reports")
         st.caption("Incumbent = the team's starter in its previous game. Rates use every completed season; the check below scores each season using only earlier seasons.")
-        st.dataframe(start_rates(start_outcomes), hide_index=True, column_config={"Chance of starting": PERCENT})
+        st.dataframe(as_percent(start_rates(start_outcomes), ["Chance of starting"]), hide_index=True,
+                     column_config={"Chance of starting": PERCENT})
         checks = [validate_start_rates(start_outcomes, season).assign(Season=season)
                   for season in sorted(start_outcomes.season.unique())[2:]]
         checks = [c for c in checks if not c.empty]
