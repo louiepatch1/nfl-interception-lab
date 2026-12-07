@@ -10,6 +10,23 @@ from odds import kickoff_times, market_view
 from model import CONFIG, MIN_HISTORY, calibration, fair_decimal_odds, log_loss, predict, replay, scorecard
 
 PERCENT = st.column_config.NumberColumn(format="percent")
+VALUE_THRESHOLD = 0.05  # expected return per £1 needed before a price is labelled value
+
+
+def value_check(probability, best_over, best_under, threshold=VALUE_THRESHOLD):
+    """Compare the model with the best saved price on each side.
+
+    Expected return per £1 staked = model probability × decimal price − 1. A side is labelled value
+    only when that return is at least the threshold, which leaves room for model error.
+    """
+    if pd.isna(probability) or (pd.isna(best_over) and pd.isna(best_under)):
+        return None, None
+    over = probability * best_over - 1 if pd.notna(best_over) else float("-inf")
+    under = (1 - probability) * best_under - 1 if pd.notna(best_under) else float("-inf")
+    side, edge = ("Over", over) if over >= under else ("Under", under)
+    if edge >= threshold:
+        return f"Value: {side.lower()} 0.5 at {best_over if side == 'Over' else best_under:.2f}", edge
+    return "No value", edge
 
 
 @st.cache_data(show_spinner="Replaying the model week by week…", ttl=3600)
@@ -120,6 +137,12 @@ def weekly_table(games, starts, injuries=None, depth=None, rates=None, market=No
         table["Fair odds (decimal)"] = fair_decimal_odds(table["P(1+ INT)"])
     if market is not None and not market.empty and not table.empty:
         table = table.merge(market, on=["game_id", "player_id"], how="left")
+        table["Market fair odds"] = fair_decimal_odds(table["Market P(1+ INT)"])
+        blank = pd.Series(float("nan"), index=table.index)
+        checks = [value_check(p, o, u) for p, o, u in zip(table.get("P(1+ INT)", blank),
+                                                          table.get("Best over price", blank), table.get("Best under price", blank))]
+        table["Value check"] = [c[0] for c in checks]
+        table["Model expected return"] = [c[1] for c in checks]
     return table.rename(columns={"team_margin": "Expected margin", "total_line": "Game total"})
 
 
@@ -150,13 +173,19 @@ def render_weekly(schedule, fetched, starts, now, predictions=None, injuries=Non
         market = market_view(odds, kickoff_times(schedule))
     table = weekly_table(selected, starts, injuries, depth, rates, market)
     shown = [c for c in ["Kickoff", "Game", "Team", "QB", "Injury report", "Chance of starting", "P(1+ INT)",
-                         "Fair odds (decimal)", "Market P(1+ INT)", "Books",
+                         "Fair odds (decimal)", "Market P(1+ INT)", "Market fair odds", "Best over price",
+                         "Best under price", "Value check", "Model expected return", "Books",
                          "Expected attempts", "Expected margin", "Game total", "QB INT per 100 attempts",
                          "Defence factor", "QB starts", "Starter evidence", "Status", "Actual starter", "Actual INTs"] if c in table]
     st.dataframe(table[shown], hide_index=True, width="stretch", column_config={
         "P(1+ INT)": PERCENT, "Chance of starting": PERCENT,
         "Market P(1+ INT)": st.column_config.NumberColumn(format="percent", help="Median across US sportsbooks of the over-0.5 price with the bookmaker margin removed, from the latest saved quote before kickoff."),
-        "Fair odds (decimal)": st.column_config.NumberColumn(format="%.2f"),
+        "Fair odds (decimal)": st.column_config.NumberColumn(format="%.2f", help="The model's fair price for over 0.5: 1 ÷ P(1+ INT)."),
+        "Market fair odds": st.column_config.NumberColumn(format="%.2f", help="The bookmakers' price with their margin removed: 1 ÷ Market P(1+ INT)."),
+        "Best over price": st.column_config.NumberColumn(format="%.2f", help="Highest decimal price for over 0.5 interceptions among saved US sportsbook quotes, margin included."),
+        "Best under price": st.column_config.NumberColumn(format="%.2f", help="Highest decimal price for under 0.5 interceptions among saved US sportsbook quotes, margin included."),
+        "Value check": st.column_config.TextColumn(help=f"Value when the model expects at least {VALUE_THRESHOLD:.0%} return per £1 at the best available price on that side."),
+        "Model expected return": st.column_config.NumberColumn(format="percent", help="If the model were exactly right: model probability × best price − 1, for the better side."),
         "Expected attempts": st.column_config.NumberColumn(format="%.1f"),
         "Expected margin": st.column_config.NumberColumn(format="%+.1f", help="Points the team is expected to win by (negative = underdog), from the schedule's betting line."),
         "QB INT per 100 attempts": st.column_config.NumberColumn(format="%.2f", help="QB's rate, heavily pulled toward the league rate."),
@@ -169,8 +198,12 @@ def render_weekly(schedule, fetched, starts, now, predictions=None, injuries=Non
     )
     st.caption(
         "P(1+ INT) assumes the named QB starts. Fair odds = 1 ÷ probability, with no bookmaker margin. "
-        "A bookmaker price above the fair odds only means the model rates it higher than the book; "
-        "it is not evidence of an edge until the model has a track record on unseen weeks. Research only."
+        f"Value check: a side is marked value when the model expects at least {VALUE_THRESHOLD:.0%} return per £1 at the best "
+        "saved US price, margin included. Prices are from the last capture and may have moved; UK books may differ."
+    )
+    st.warning(
+        "The model's edge is not proven. It beat a coin flip in 2025 but not so far in 2026, and it has not yet been "
+        "tested against bookmaker prices. Treat value flags as hypotheses to track, not bets to place.", icon="⚠️",
     )
     if predictions is not None and not predictions.empty:
         clean = predictions.loc[predictions.Period.isin(["Validation", "Test"])]
