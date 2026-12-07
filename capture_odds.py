@@ -23,7 +23,7 @@ def roster(season):
         print(f"Depth chart unavailable: {error}")
     try:
         stats = load_player_stats(season)[0]
-        pieces.append(stats.rename(columns={"player_display_name": "player_name"})[["player_id", "player_name", "team"]])
+        pieces.append(stats[["player_id", "player_display_name", "team"]].rename(columns={"player_display_name": "player_name"}))
     except Exception as error:
         print(f"Player stats unavailable: {error}")
     return pd.concat(pieces).drop_duplicates() if pieces else pd.DataFrame(columns=["player_id", "player_name", "team"])
