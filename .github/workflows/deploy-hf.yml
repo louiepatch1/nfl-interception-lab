@@ -1,0 +1,74 @@
+name: Deploy to Hugging Face Space
+
+# Copies the app to https://huggingface.co/spaces/<your-hf-username>/nfl-interception-lab
+# on every push to main. Needs one repository secret, HF_TOKEN: a Hugging Face access token
+# with write permission. The Space is created automatically the first time.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-hf
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      SPACE_NAME: nfl-interception-lab
+    steps:
+      - name: Check for the Hugging Face token
+        id: token
+        run: |
+          if [ -z "$HF_TOKEN" ]; then
+            echo "::warning::HF_TOKEN secret is not set, so nothing was deployed."
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v4
+        if: steps.token.outputs.present == 'true'
+      - name: Create the Space if needed and push the app
+        if: steps.token.outputs.present == 'true'
+        run: |
+          set -euo pipefail
+          user=$(curl -sf -H "Authorization: Bearer $HF_TOKEN" https://huggingface.co/api/whoami-v2 | python -c "import json,sys; print(json.load(sys.stdin)['name'])")
+          space="$user/$SPACE_NAME"
+          echo "Deploying to https://huggingface.co/spaces/$space"
+          status=$(curl -s -o /tmp/create.json -w '%{http_code}' -X POST https://huggingface.co/api/repos/create \
+            -H "Authorization: Bearer $HF_TOKEN" -H "Content-Type: application/json" \
+            -d "{\"type\":\"space\",\"name\":\"$SPACE_NAME\",\"sdk\":\"docker\",\"private\":false}")
+          case "$status" in
+            200|201) echo "Created the Space." ;;
+            409) echo "Space already exists." ;;
+            *) echo "Could not create the Space (HTTP $status):"; cat /tmp/create.json; exit 1 ;;
+          esac
+          mkdir /tmp/space
+          cp Dockerfile .dockerignore requirements.txt ./*.py /tmp/space/
+          cat > /tmp/space/README.md <<README
+          ---
+          title: NFL Interception Lab
+          emoji: 🏈
+          colorFrom: blue
+          colorTo: green
+          sdk: docker
+          app_port: 8501
+          pinned: false
+          ---
+
+          Deployed automatically from https://github.com/${GITHUB_REPOSITORY} at commit ${GITHUB_SHA}.
+          README
+          cd /tmp/space
+          git init -q -b main
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add -A
+          git commit -q -m "Deploy ${GITHUB_SHA}"
+          git push -q --force "https://user:${HF_TOKEN}@huggingface.co/spaces/$space" main
+          echo "Pushed. The Space rebuilds in a few minutes: https://huggingface.co/spaces/$space"
