@@ -107,6 +107,14 @@ class RenderedCompactViewTests(unittest.TestCase):
         self.assertIn("P(1+ INT)", columns)
         self.assertNotIn("Model odds", columns)
 
+    def test_why_this_number_shows_in_both_views(self):
+        for compact in (True, False):
+            with self.subTest(compact=compact):
+                fake_st = self.render(compact)
+                labels = [c.args[0] for c in fake_st.selectbox.call_args_list]
+                self.assertIn("Explain a QB's number", labels)
+                fake_st.expander.assert_any_call("Why this number?")
+
 
 if __name__ == "__main__":
     unittest.main()
