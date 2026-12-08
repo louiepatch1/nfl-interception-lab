@@ -38,7 +38,7 @@ class RenderedWeeklyTableTests(unittest.TestCase):
     def test_no_report_label_and_unchanged_chance(self):
         shown, _, _ = self.render(NO_INJURIES)
         self.assertEqual(shown.at["CCC", "Injury report"], "No report yet (typical rate used)")
-        self.assertAlmostEqual(shown.at["CCC", "Chance of starting"], 0.94)
+        self.assertAlmostEqual(shown.at["CCC", "Chance of starting"], 94.0)  # shown in percentage points (issue #21)
 
     def test_real_status_shown_once_report_exists(self):
         injuries = pd.DataFrame([dict(season=2022, week=7, team="CCC", gsis_id="qb-CCC",
@@ -46,13 +46,13 @@ class RenderedWeeklyTableTests(unittest.TestCase):
         shown, _, _ = self.render(injuries)
         self.assertEqual(shown.at["CCC", "Injury report"], "Questionable")
         self.assertEqual(shown.at["DDD", "Injury report"], "Not listed")
-        self.assertAlmostEqual(shown.at["CCC", "Chance of starting"], 0.57)
+        self.assertAlmostEqual(shown.at["CCC", "Chance of starting"], 57.0)
 
     def test_chance_of_starting_has_help_text(self):
         _, config, fake_st = self.render(NO_INJURIES)
         self.assertIs(config["Chance of starting"], fake_st.column_config.NumberColumn.return_value)
         fake_st.column_config.NumberColumn.assert_any_call(
-            format="percent",
+            format="%.1f%%",
             help="Before injury reports come out, this is the typical rate for a starter who isn't on the report.")
 
 
