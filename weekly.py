@@ -237,6 +237,32 @@ def market_display(table):
     return shown
 
 
+COMPACT_COLUMNS = ["Value check", "QB", "Model odds", "Best price"]
+
+
+def best_price(check, over, under):
+    """The price for the side the value check flags: under when it says under, otherwise over."""
+    return under if isinstance(check, str) and check.startswith("Value: under") else over
+
+
+def compact_table(table):
+    """Phone-friendly copy of the This week table: Value check, QB, Model odds and Best price.
+
+    Display only: Model odds is the "Fair odds (decimal)" column renamed, and Best price is copied from
+    Best over price or Best under price. Row order is kept, so run this after the value-first sort.
+    """
+    missing = pd.Series(MISSING, index=table.index, dtype=object)
+    check = table["Value check"] if "Value check" in table else missing
+    over = table["Best over price"] if "Best over price" in table else missing
+    under = table["Best under price"] if "Best under price" in table else missing
+    return pd.DataFrame({
+        "Value check": check,
+        "QB": table["QB"] if "QB" in table else missing,
+        "Model odds": table["Fair odds (decimal)"] if "Fair odds (decimal)" in table else float("nan"),
+        "Best price": [best_price(c, o, u) for c, o, u in zip(check, over, under)],
+    }, index=table.index)[COMPACT_COLUMNS]
+
+
 def odds_captured_line(odds):
     """One line saying when the saved odds were last quoted, from the newest quoted_at_utc."""
     if odds is None or odds.empty or "quoted_at_utc" not in odds:
@@ -283,6 +309,19 @@ def render_weekly(schedule, fetched, starts, now, predictions=None, injuries=Non
                          "Defence factor", "QB starts", "Starter evidence", "Status", "Actual starter", "Actual INTs"] if c in table]
     if "Injury report" in table:
         table = table.assign(**{"Injury report": table["Injury report"].map(injury_report_label)})
+    if st.toggle("Compact view", value=True, help="Show only Value check, QB, Model odds and Best price. Turn off to see every column."):
+        st.dataframe(compact_table(table), hide_index=True, width="stretch", column_config={
+            "Value check": st.column_config.TextColumn(help=f"Value when the model expects at least {VALUE_THRESHOLD:.0%} return per £1 at the best available price on that side. \"{NO_ODDS_YET}\" means no odds are saved for this QB yet."),
+            "Model odds": st.column_config.NumberColumn(format="%.2f", help="The model's fair price for over 0.5: 1 ÷ P(1+ INT). Called Fair odds (decimal) in the full table."),
+            "Best price": market_text_column(help="Best saved US sportsbook price for the side the value check flags: the under price for an under flag, otherwise the over price. Margin included."),
+        })
+    else:
+        render_full_table(table, shown)
+    render_weekly_notes(predictions)
+
+
+def render_full_table(table, shown):
+    """The full This week table with every column, unchanged by the compact view."""
     percent_cols = ["P(1+ INT)", "Chance of starting"]
     st.dataframe(as_percent(table[shown], percent_cols), hide_index=True, width="stretch", column_config={
         "P(1+ INT)": PERCENT,
@@ -300,6 +339,10 @@ def render_weekly(schedule, fetched, starts, now, predictions=None, injuries=Non
         "QB INT per 100 attempts": st.column_config.NumberColumn(format="%.2f", help="QB's rate, heavily pulled toward the league rate."),
         "Defence factor": st.column_config.NumberColumn(format="%.2f", help="Above 1 means this defence intercepts more often than average."),
     })
+
+
+def render_weekly_notes(predictions):
+    """Notes and the track record shown under the This week table in both views."""
     st.caption(
         "Chance of starting: how often a team's previous starter with the same injury designation started, 2018 onward. "
         "Injury reports come out Wednesday to Friday, so early in the week the column assumes no designation. "
