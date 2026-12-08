@@ -15,6 +15,9 @@ import pandas as pd
 from datastore import read_saved_csv
 
 ODDS_FILE = Path(__file__).resolve().parent / "data" / "odds" / "interception_odds.csv"
+CREDITS_FILE = ODDS_FILE.parent / "api_credits.csv"  # one line per capture run: time and credits left
+CREDITS_COLUMNS = ["checked_at_utc", "credits_remaining"]
+FREE_CREDITS = 500  # The Odds API free plan, per month
 API = "https://api.the-odds-api.com/v4/sports/americanfootball_nfl"
 MARKET = "player_pass_interceptions"
 CLOSING_WINDOW = timedelta(minutes=60)  # the closing snapshot is taken within this time before kickoff
@@ -106,20 +109,24 @@ def capture(api_key, schedule, roster, now=None, days_ahead=4, get=None, within=
     horizon = within if within is not None else timedelta(days=days_ahead)
     captured_at = now.strftime("%Y-%m-%dT%H:%M:%SZ")
     events = get(f"{API}/events", params={"apiKey": api_key}, timeout=30)
-    events.raise_for_status()
     rows, remaining = [], events.headers.get("x-requests-remaining")
-    for event in events.json():
-        start = pd.Timestamp(event["commence_time"])
-        if not (now < start <= now + horizon) or event["id"] in set(skip_events):
-            continue
-        response = get(f"{API}/events/{event['id']}/odds", timeout=30, params={
-            "apiKey": api_key, "regions": "us", "markets": MARKET, "oddsFormat": "decimal", "dateFormat": "iso",
-        })
-        if response.status_code == 404:
-            continue
-        response.raise_for_status()
-        remaining = response.headers.get("x-requests-remaining", remaining)
-        rows += parse_event(response.json(), schedule, roster, captured_at)
+    try:
+        events.raise_for_status()
+        for event in events.json():
+            start = pd.Timestamp(event["commence_time"])
+            if not (now < start <= now + horizon) or event["id"] in set(skip_events):
+                continue
+            response = get(f"{API}/events/{event['id']}/odds", timeout=30, params={
+                "apiKey": api_key, "regions": "us", "markets": MARKET, "oddsFormat": "decimal", "dateFormat": "iso",
+            })
+            remaining = response.headers.get("x-requests-remaining", remaining)
+            if response.status_code == 404:
+                continue
+            response.raise_for_status()
+            rows += parse_event(response.json(), schedule, roster, captured_at)
+    except Exception as error:
+        error.credits_remaining = remaining  # so the caller can still record the last balance the API reported
+        raise
     return pd.DataFrame(rows, columns=COLUMNS), remaining
 
 
@@ -166,6 +173,23 @@ def load_odds(path=ODDS_FILE, remote=False):
     if not Path(path).exists():
         return pd.DataFrame(columns=COLUMNS)
     return pd.read_csv(path, dtype=dtype)
+
+
+def save_credits(remaining, now, path=CREDITS_FILE):
+    """Append the time (UTC) and the credits left this month, from the x-requests-remaining header."""
+    credits = pd.to_numeric(pd.Series([remaining]), errors="coerce").iloc[0]
+    line = pd.DataFrame([{"checked_at_utc": now.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                          "credits_remaining": None if pd.isna(credits) else int(credits)}], columns=CREDITS_COLUMNS)
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    line.to_csv(path, mode="a", header=not path.exists() or path.stat().st_size == 0, index=False)
+
+
+def load_credits(path=CREDITS_FILE, remote=False):
+    """Saved credit checks, or None if there are none. remote=True reads the data-branch copy (see datastore.py)."""
+    if remote:
+        return read_saved_csv("data/odds/api_credits.csv", path)
+    return pd.read_csv(path) if Path(path).exists() else None
 
 
 def market_view(odds, kickoffs):
