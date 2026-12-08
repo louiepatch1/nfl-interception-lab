@@ -29,6 +29,7 @@ class RenderedWeeklyTableTests(unittest.TestCase):
                                       total_line=44.0, home_score=None, away_score=None)])
         fake_st = MagicMock()
         fake_st.selectbox.return_value = 7
+        fake_st.toggle.return_value = False  # the full table (issue #25 added a compact view, on by default)
         with patch.object(weekly, "st", fake_st), patch.object(weekly, "MIN_HISTORY", 8):
             weekly.render_weekly(schedule, datetime(2022, 10, 20, tzinfo=timezone.utc), synthetic_starts(seasons=(2022,)),
                                  datetime(2022, 10, 20, tzinfo=timezone.utc), injuries=injuries, rates=RATES)
