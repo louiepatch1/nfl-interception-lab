@@ -6,12 +6,14 @@ from data import fixture_status, load_depth_chart, load_injuries, load_player_st
 from model import HISTORY_START, add_game_context
 from odds import load_odds
 from starters import incumbent_outcomes, normalise_teams, start_rates
-from weekly import render_model_research, render_weekly, validated_predictions
+from weekly import render_model_research, render_weekly, uk_kickoffs, validated_predictions
 from research import baseline_calibration, chronological_baseline, paired_baseline_scores
 
 st.set_page_config(page_title="NFL Interception Lab", layout="wide")
 st.title("NFL Interception Lab")
 st.caption("Descriptive research • Historical NFL statistics • No betting recommendations")
+EXPLAINER_URL = "https://claude.ai/artifact/FvcSjSeN8Fq4EnZysckV8N"
+st.markdown(f"New here? [How this works]({EXPLAINER_URL}), a plain-English guide to the model and the table.")
 load = st.cache_data(ttl=3600, show_spinner=False)(load_player_stats)
 @st.cache_data(ttl=3600, show_spinner=False)
 def load_schedule():
@@ -19,7 +21,7 @@ def load_schedule():
     return schedule, datetime.now(timezone.utc)
 
 def render_fixture_schedule(schedule, fetched_at, season):
-    st.caption("Schedule data via nflverse. Kickoff times are US Eastern.")
+    st.caption("Schedule data via nflverse. Kickoff times are UK time.")
     if schedule is None:
         st.info("Schedule unavailable.")
         return None, None
@@ -34,8 +36,9 @@ def render_fixture_schedule(schedule, fetched_at, season):
     default = upcoming.min() if not upcoming.empty else weeks[-1]
     week = st.selectbox("Fixture week", weeks, index=weeks.index(default))
     games = current.loc[current.week.eq(week)]
-    fields = ["gameday", "gametime", "away_team", "home_team", "away_score", "home_score", "Status"]
-    st.dataframe(games[[field for field in fields if field in games]], hide_index=True)
+    shown = games.assign(Kickoff=uk_kickoffs(games))
+    fields = ["Kickoff", "away_team", "home_team", "away_score", "home_score", "Status"]
+    st.dataframe(shown[[field for field in fields if field in shown]], hide_index=True)
     return week, games
 
 
