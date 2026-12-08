@@ -197,13 +197,13 @@ class WeeklyTableTests(unittest.TestCase):
         for column in weekly.MARKET_NUMBER_FORMATS:
             self.assertEqual(shown.at["DDD", column], "–")
         self.assertEqual(shown.at["CCC", "Value check"], "Value: over 0.5 at 5.00")
-        self.assertEqual(shown.at["CCC", "Market P(1+ INT)"], "45%")
+        self.assertEqual(shown.at["CCC", "Market P(1+ INT)"], "45.0%")
         self.assertEqual(shown.at["CCC", "Market fair odds"], "2.22")
         self.assertEqual(shown.at["CCC", "Best over price"], "5.00")
         self.assertEqual(shown.at["CCC", "Best under price"], "1.70")
         self.assertEqual(shown.at["CCC", "Books"], "2")
         edge = table.at["CCC", "Model expected return"]
-        self.assertEqual(shown.at["CCC", "Model expected return"], f"{edge * 100:,.2f}".rstrip("0").rstrip(".") + "%")
+        self.assertEqual(shown.at["CCC", "Model expected return"], f"{edge * 100:,.1f}%")
         self.assertTrue(pd.isna(table.at["DDD", "Market P(1+ INT)"]))  # the underlying table is unchanged
 
     def test_value_rows_still_sort_first_with_mixed_odds(self):
@@ -215,7 +215,7 @@ class WeeklyTableTests(unittest.TestCase):
         shown = weekly.market_display(weekly.value_first(table))
         self.assertEqual(list(shown.QB), ["Value", "No value", "No odds"])
         self.assertEqual(list(shown["Value check"]), ["Value: over 0.5 at 3.00", "No value", "Odds due Thursday"])
-        self.assertEqual(list(shown["Model expected return"]), ["12%", "-2%", "–"])
+        self.assertEqual(list(shown["Model expected return"]), ["12.0%", "-2.0%", "–"])
 
     def test_priced_row_without_model_estimate_shows_dash_not_none(self):
         table = pd.DataFrame({"Value check": [None], "Model expected return": [None], "Market P(1+ INT)": [0.4],

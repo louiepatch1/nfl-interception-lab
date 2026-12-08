@@ -2,12 +2,40 @@ import streamlit as st
 import pandas as pd
 from datetime import datetime, timezone
 
-from data import fixture_status, load_depth_chart, load_injuries, load_player_stats, read_schedule, reconcile_appearances, starter_coverage
-from model import HISTORY_START, add_game_context
-from odds import load_odds
-from starters import incumbent_outcomes, normalise_teams, start_rates
-from weekly import render_model_research, render_weekly, uk_kickoffs, validated_predictions
-from research import baseline_calibration, chronological_baseline, paired_baseline_scores
+import importlib
+import sys
+
+# This project's own files, in the order they depend on each other.
+LOCAL_MODULES = ("datastore", "data", "model", "matchup", "starters", "odds", "paper", "research", "weekly")
+
+
+def refresh_local_modules():
+    """Reload this project's files that the server already has in memory.
+
+    After a merge, Streamlit Cloud reruns app.py with the new code but can keep
+    an older copy of a file such as weekly.py loaded. Then a newly added
+    function looks missing and the app stops with an ImportError.
+    """
+    for name in LOCAL_MODULES:
+        if name in sys.modules:
+            importlib.reload(sys.modules[name])
+
+
+def import_local_names():
+    from data import fixture_status, load_depth_chart, load_injuries, load_player_stats, read_schedule, reconcile_appearances, starter_coverage
+    from model import HISTORY_START, add_game_context
+    from odds import load_odds
+    from starters import incumbent_outcomes, normalise_teams, start_rates
+    from weekly import render_model_research, render_weekly, uk_kickoffs, validated_predictions
+    from research import baseline_calibration, chronological_baseline, paired_baseline_scores
+    return locals()
+
+
+try:
+    globals().update(import_local_names())
+except ImportError:
+    refresh_local_modules()
+    globals().update(import_local_names())
 
 st.set_page_config(page_title="NFL Interception Lab", layout="wide")
 st.title("NFL Interception Lab")
